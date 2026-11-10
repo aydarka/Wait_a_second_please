@@ -5,9 +5,20 @@ using UnityEngine;
 // road, pavements, building fronts with setbacks, side alleys, bridges, fire escapes, street lamps,
 // and the cover enemies hide behind — cars, barriers, door niches, balconies — each with an EnemySpot.
 // The NoirCity shader turns each cube's scale into windows and inked edges, so pieces need no own meshes.
+// Cover stops bullets (StreetCover); the road, pavements and landings only hold fallen bodies, hats and guns (StreetGround).
 [DisallowMultipleComponent]
 public sealed class CityStreetSpawner : MonoBehaviour
 {
+    // What a piece is to physics.
+    private enum PieceCollision
+    {
+        None,
+        // Holds bodies and props; bullets and the enemies' line of fire pass through.
+        Ground,
+        // Stops bullets and blocks the line of fire.
+        Cover
+    }
+
     [SerializeField] private Transform player;
 
     [Header("Materials")]
@@ -27,7 +38,8 @@ public sealed class CityStreetSpawner : MonoBehaviour
     [Header("Street")]
     [SerializeField, Min(1f)] private float segmentLength = 12f;
     [SerializeField, Min(0f)] private float distanceAhead = 130f;
-    [SerializeField, Min(0f)] private float distanceBehind = 14f;
+    [SerializeField, Min(0f), Tooltip("Street kept behind the camera, metres. The camera never looks back, so this is only a margin.")]
+    private float distanceBehind = 2f;
     [SerializeField, Min(0.5f)] private float roadHalfWidth = 5f;
     [SerializeField, Min(0f)] private float pavementWidth = 3f;
     [SerializeField, Min(0f)] private float pavementHeight = 0.15f;
@@ -35,6 +47,8 @@ public sealed class CityStreetSpawner : MonoBehaviour
     private float clearLane = 2.5f;
     [SerializeField, Tooltip("Layer of everything that stops a bullet; enemies line-cast against it before shooting.")]
     private string coverLayerName = "StreetCover";
+    [SerializeField, Tooltip("Layer of the road, pavements, alley floors and fire-escape landings: holds fallen bodies and props, lets bullets through.")]
+    private string groundLayerName = "StreetGround";
 
     [Header("Buildings")]
     [SerializeField] private Vector2 buildingHeight = new Vector2(10f, 30f);
@@ -101,6 +115,7 @@ public sealed class CityStreetSpawner : MonoBehaviour
     private Vector3 carHalfSize;
     private Transform backlight;
     private int coverLayer;
+    private int groundLayer;
     private float nextSegmentZ;
     private int segmentIndex;
     private bool configurationValid;
@@ -118,12 +133,8 @@ public sealed class CityStreetSpawner : MonoBehaviour
         }
         cubeMesh = BorrowPrimitiveMesh(PrimitiveType.Cube);
         quadMesh = BorrowPrimitiveMesh(PrimitiveType.Quad);
-        coverLayer = LayerMask.NameToLayer(coverLayerName);
-        if (coverLayer < 0)
-        {
-            Debug.LogWarning("CityStreetSpawner: layer '" + coverLayerName + "' is missing; cover colliders stay on Default.", this);
-            coverLayer = 0;
-        }
+        coverLayer = FindLayer(coverLayerName, "cover");
+        groundLayer = FindLayer(groundLayerName, "ground");
         if (carMesh != null)
         {
             // The car model's pivot is off its middle; placement works from the mesh bounds instead.
@@ -202,14 +213,16 @@ public sealed class CityStreetSpawner : MonoBehaviour
         float zMid = z0 + segmentLength * 0.5f;
         float frontX = roadHalfWidth + pavementWidth;
 
-        Cube(segment, groundMaterial, new Vector3(0f, -0.25f, zMid), new Vector3(roadHalfWidth * 2f, 0.5f, segmentLength));
+        Ground(segment, new Vector3(0f, -0.25f, zMid), new Vector3(roadHalfWidth * 2f, 0.5f, segmentLength));
         Cube(segment, lineMaterial, new Vector3(0f, 0.005f, zMid), new Vector3(0.15f, 0.01f, segmentLength * 0.3f));
         for (int side = -1; side <= 1; side += 2)
         {
             // The pavement runs a metre under the buildings so recessed fronts never show a gap.
-            Cube(segment, groundMaterial, new Vector3(side * (roadHalfWidth + (pavementWidth + 1f) * 0.5f), pavementHeight - 0.4f, zMid),
+            Ground(segment, new Vector3(side * (roadHalfWidth + (pavementWidth + 1f) * 0.5f), pavementHeight - 0.4f, zMid),
                 new Vector3(pavementWidth + 1f, 0.8f, segmentLength));
-            Cube(segment, lineMaterial, new Vector3(side * (roadHalfWidth + 0.06f), (pavementHeight + 0.01f) * 0.5f, zMid),
+            // The kerb stands a centimetre proud of the pavement's side: in one plane the white kerb
+            // and the black pavement would fight and flicker.
+            Cube(segment, lineMaterial, new Vector3(side * (roadHalfWidth + 0.05f), (pavementHeight + 0.01f) * 0.5f, zMid),
                 new Vector3(0.12f, pavementHeight + 0.01f, segmentLength));
         }
 
@@ -243,6 +256,12 @@ public sealed class CityStreetSpawner : MonoBehaviour
             float inner = frontX + Random.Range(10f, 16f);
             Solid(segment, buildingMaterial, new Vector3(side * (inner + depth * 0.5f), height * 0.5f, z0 + segmentLength * 0.5f),
                 new Vector3(depth, height, segmentLength));
+            // A floor from the end of the pavement to under the far facade, so a hat or a gun thrown off the
+            // pavement lands instead of falling through. Ink on the black fog, it is not seen.
+            float floorStart = frontX + 1f;
+            float floorWidth = inner + 1f - floorStart;
+            Ground(segment, new Vector3(side * (floorStart + floorWidth * 0.5f), pavementHeight - 0.4f, z0 + segmentLength * 0.5f),
+                new Vector3(floorWidth, 0.8f, segmentLength));
             return false;
         }
 
@@ -294,7 +313,9 @@ public sealed class CityStreetSpawner : MonoBehaviour
         for (int k = 0; k < floors; k++)
         {
             float y = firstFloor + 0.2f + k * floorHeight;
-            Cube(segment, propMaterial, new Vector3(platformX, y, zCentre), new Vector3(platformDepth, 0.08f, platformLength));
+            // The landing holds a fallen body; rails and ladders stay without colliders so bodies do not snag on them.
+            Place(segment, cubeMesh, propMaterial, new Vector3(platformX, y, zCentre), Quaternion.identity,
+                new Vector3(platformDepth, 0.08f, platformLength), PieceCollision.Ground);
             Cube(segment, propMaterial, new Vector3(side * (facadeX - platformDepth + 0.03f), y + 1f, zCentre),
                 new Vector3(0.05f, 0.05f, platformLength));
             // An open perch: the rail is no cover, but an enemy up here is framed by the lattice.
@@ -320,9 +341,10 @@ public sealed class CityStreetSpawner : MonoBehaviour
         Solid(segment, propMaterial, new Vector3(x, slabTop - 0.08f, z), new Vector3(depth, 0.16f, length));
         Solid(segment, propMaterial, new Vector3(side * (facadeX - depth + 0.06f), slabTop + parapet * 0.5f, z),
             new Vector3(0.12f, parapet, length));
+        // The end parapets stop at the front one: overlapping corners would share faces and flicker.
         for (int end = -1; end <= 1; end += 2)
-            Solid(segment, propMaterial, new Vector3(x, slabTop + parapet * 0.5f, z + end * (length * 0.5f - 0.06f)),
-                new Vector3(depth, parapet, 0.12f));
+            Solid(segment, propMaterial, new Vector3(side * (facadeX - (depth - 0.12f) * 0.5f), slabTop + parapet * 0.5f,
+                z + end * (length * 0.5f - 0.06f)), new Vector3(depth - 0.12f, parapet, 0.12f));
         Cube(segment, lightPanelMaterial, new Vector3(side * (facadeX - 0.02f), slabTop + 1.1f, z), new Vector3(0.04f, 2.2f, 1.3f));
         // Close behind the end parapet that faces the player, so the line of fire down to the street clears it.
         Spot(segment, new Vector3(x, slabTop, z - length * 0.5f + 0.5f), EnemyCover.Low, Vector3.zero, parapet);
@@ -430,7 +452,7 @@ public sealed class CityStreetSpawner : MonoBehaviour
         // Put the middle of the body on groundCentre and the wheels on the road.
         Vector3 offset = rotation * new Vector3(-carCentre.x, 0f, -carCentre.z);
         offset.y = carHalfSize.y - carCentre.y;
-        Place(segment, carMesh, carMaterial, groundCentre + offset, rotation, Vector3.one, true);
+        Place(segment, carMesh, carMaterial, groundCentre + offset, rotation, Vector3.one, PieceCollision.Cover);
     }
 
     private void Cube(Segment segment, Material material, Vector3 position, Vector3 scale)
@@ -440,18 +462,25 @@ public sealed class CityStreetSpawner : MonoBehaviour
 
     private void Cube(Segment segment, Material material, Vector3 position, Vector3 scale, Quaternion rotation)
     {
-        Place(segment, cubeMesh, material, position, rotation, scale, false);
+        Place(segment, cubeMesh, material, position, rotation, scale, PieceCollision.None);
     }
 
     // A cube that stops bullets and blocks the enemies' line of fire.
     private void Solid(Segment segment, Material material, Vector3 position, Vector3 scale)
     {
-        Place(segment, cubeMesh, material, position, Quaternion.identity, scale, true);
+        Place(segment, cubeMesh, material, position, Quaternion.identity, scale, PieceCollision.Cover);
+    }
+
+    // A block of road or pavement that fallen bodies and props lie on.
+    private void Ground(Segment segment, Vector3 position, Vector3 scale)
+    {
+        Place(segment, cubeMesh, groundMaterial, position, Quaternion.identity, scale, PieceCollision.Ground);
     }
 
     private void Quad(Segment segment, Vector3 position, Vector2 size)
     {
-        Place(segment, quadMesh, lightPoolMaterial, position, Quaternion.Euler(90f, 0f, 0f), new Vector3(size.x, size.y, 1f), false);
+        Place(segment, quadMesh, lightPoolMaterial, position, Quaternion.Euler(90f, 0f, 0f), new Vector3(size.x, size.y, 1f),
+            PieceCollision.None);
     }
 
     private void Spot(Segment segment, Vector3 feet, EnemyCover cover, Vector3 offsetToExposed, float coverHeight)
@@ -475,7 +504,8 @@ public sealed class CityStreetSpawner : MonoBehaviour
         spot.gameObject.SetActive(true);
     }
 
-    private void Place(Segment segment, Mesh mesh, Material material, Vector3 position, Quaternion rotation, Vector3 scale, bool solid)
+    private void Place(Segment segment, Mesh mesh, Material material, Vector3 position, Quaternion rotation, Vector3 scale,
+        PieceCollision collision)
     {
         Transform piece;
         if (segment.Used < segment.Pieces.Count)
@@ -496,7 +526,7 @@ public sealed class CityStreetSpawner : MonoBehaviour
 
         // Pieces swap roles between layouts, so the colliders follow whatever mesh the piece shows now.
         piece.GetComponents(colliderBuffer);
-        int needed = !solid ? 0 : mesh == carMesh ? 3 : 1;
+        int needed = collision == PieceCollision.None ? 0 : mesh == carMesh ? 3 : 1;
         while (colliderBuffer.Count < needed)
             colliderBuffer.Add(piece.gameObject.AddComponent<BoxCollider>());
         for (int i = 0; i < colliderBuffer.Count; i++)
@@ -510,7 +540,16 @@ public sealed class CityStreetSpawner : MonoBehaviour
         {
             FitCarColliders(colliderBuffer);
         }
-        piece.gameObject.layer = solid ? coverLayer : 0;
+        piece.gameObject.layer = collision == PieceCollision.Cover ? coverLayer
+            : collision == PieceCollision.Ground ? groundLayer : 0;
+    }
+
+    private int FindLayer(string layerName, string role)
+    {
+        int layer = LayerMask.NameToLayer(layerName);
+        if (layer >= 0) return layer;
+        Debug.LogWarning("CityStreetSpawner: layer '" + layerName + "' is missing; " + role + " colliders stay on Default.", this);
+        return 0;
     }
 
     // The car's bounding box would block everything under the cabin roof, hiding a barrel raised over the hood.

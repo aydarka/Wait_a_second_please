@@ -161,12 +161,13 @@ MonoBehaviour:
   carMesh: {fileID: 7837714572084021741, guid: a142ccb8595e0b44a816abe0121a2530, type: 3}
   segmentLength: 12
   distanceAhead: 130
-  distanceBehind: 14
+  distanceBehind: 2
   roadHalfWidth: 5
   pavementWidth: 3
   pavementHeight: 0.15
   clearLane: 2.5
   coverLayerName: StreetCover
+  groundLayerName: StreetGround
   buildingHeight: {x: 10, y: 30}
   buildingDepth: {x: 8, y: 16}
   setbackChance: 0.4
@@ -486,9 +487,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::GameSession
   player: {fileID: 1115829321}
-  title: WAIT A SECOND, PLEASE
-  deathMessage: TOO LATE
-  titleDuration: 3
   restartDelay: 1.2
   shooterHoleScale: 1.4
   minShooterHole: 0.1
@@ -561,7 +559,6 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   red: {r: 0.85, g: 0.04, b: 0.04, a: 1}
-  yellow: {r: 1, g: 0.86, b: 0.1, a: 1}
 --- !u!4 &1277059558
 Transform:
   m_ObjectHideFlags: 0
@@ -637,6 +634,7 @@ MonoBehaviour:
     Shooters: 3
     HiddenTime: {x: 0.3, y: 0.6}
     EngageDistance: 44
+  paceStretch: 4
   breatherEvery: 80
   breatherLength: 2.5
   groundHeight: 0
