@@ -3,7 +3,7 @@ using UnityEngine;
 // Leans the player sideways and up/down with the device tilt so incoming shots can be dodged.
 // The tilt sets where the player goes; how fast they get there thickens with slow motion (Dodge Time Share), so a dodge
 // in bullet time is a heavy, deliberate move. At the default the body is as slow as the bullets: slow motion gives time
-// to see and decide, not a faster body.
+// to see and decide, not a faster body. The run's steps from CameraMovement on the same object are added on top.
 [DisallowMultipleComponent]
 public sealed class PlayerTiltDodge : MonoBehaviour
 {
@@ -29,14 +29,16 @@ public sealed class PlayerTiltDodge : MonoBehaviour
     private Quaternion baseRotation;
     private Vector2 offset;
     private float roll;
+    private CameraMovement run;
 
-    // Current sideways/vertical offset from the run line, in metres.
+    // Current sideways/vertical offset of the dodge from the run line, in metres; the run's steps are not in it.
     public Vector2 Offset => offset;
 
     private void Awake()
     {
         basePosition = new Vector2(transform.position.x, transform.position.y);
         baseRotation = transform.rotation;
+        run = GetComponent<CameraMovement>();
     }
 
     private void LateUpdate()
@@ -59,9 +61,12 @@ public sealed class PlayerTiltDodge : MonoBehaviour
         roll = Mathf.Lerp(roll, -rollTilt * cameraRollFactor, blend);
 
         // Only X and Y belong to this component; forward motion along Z is left to CameraMovement.
+        // The run's step rides on top of the dodge, unsmoothed: it already follows the run in game time.
+        Vector2 step = run != null ? run.StepOffset : Vector2.zero;
+        float stepRoll = run != null ? run.StepRollAngle : 0f;
         Vector3 position = transform.position;
-        position.x = basePosition.x + offset.x;
-        position.y = basePosition.y + offset.y;
-        transform.SetPositionAndRotation(position, baseRotation * Quaternion.Euler(0f, 0f, roll));
+        position.x = basePosition.x + offset.x + step.x;
+        position.y = basePosition.y + offset.y + step.y;
+        transform.SetPositionAndRotation(position, baseRotation * Quaternion.Euler(0f, 0f, roll + stepRoll));
     }
 }
