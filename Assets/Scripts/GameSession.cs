@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
@@ -32,6 +33,12 @@ public sealed class GameSession : MonoBehaviour
 
     private static GameSession instance;
 
+    // Hooks for the death-screen sound, both on real time: the red starts closing in on the shooter (over this
+    // many seconds), right after the hit; and it starts leaving on the restart tap, the scene reloading this many
+    // seconds later.
+    public static event Action<float> HitScreenClosing;
+    public static event Action<float> HitScreenLeaving;
+
     private float startZ;
     private float endTime;
     private int dodged;
@@ -58,6 +65,13 @@ public sealed class GameSession : MonoBehaviour
         if (!close) return false;
         instance.hud.CloseOne();
         return true;
+    }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        HitScreenClosing = null;
+        HitScreenLeaving = null;
     }
 
     private void Awake()
@@ -96,6 +110,7 @@ public sealed class GameSession : MonoBehaviour
             leaveTime = now;
             leaving = true;
             hud.Leave(hitScreenOutDuration);
+            HitScreenLeaving?.Invoke(hitScreenOutDuration);
         }
         if (!restartPromptShown && !leaving && age >= restartDelay)
         {
@@ -144,6 +159,7 @@ public sealed class GameSession : MonoBehaviour
         hitScreen.enabled = true;
         // TOO LATE takes the half of the screen the hole leaves free.
         hud.Death(centre);
+        HitScreenClosing?.Invoke(hitScreenInDuration);
         // Time stops: the player no longer runs on, and the time controller cannot answer the flinch.
         foreach (var controller in FindObjectsByType<TimeScaleController>(FindObjectsSortMode.None))
             controller.enabled = false;
