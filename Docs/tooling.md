@@ -7,6 +7,7 @@
 - **Unity:** 6000.3.10f1 (Unity 6.3 LTS), URP (`PC_RPAsset` / `Mobile_RPAsset`), Input System 1.18 (старый Input Manager выключен), uGUI 2.0.
 - **Платформа редактора:** Android. Она же нужна для Unity Remote. Модуль Android Build Support со встроенными SDK/NDK/JDK установлен.
 - **Цели:** большинство Android-телефонов и iPhone. Тестовые устройства: Redmi Note 9 (слабый Android), iPhone 14 Pro, Mac для сборок под iOS.
+- **Пакеты для редактора:** Device Simulator Devices 1.0.1 — профили телефонов для Device Simulator.
 - **Сборка:** первая сцена — NoirStreet. Сборки APK и iOS ещё не делались, у темы пока нет владельца.
 
 ## Unity MCP (управление редактором из Claude)
@@ -18,7 +19,9 @@
   - **Фокус.** Без фокуса окна Unity Play Mode не тикает и зависает на входе. Гонять кадры: `EditorApplication.isPaused = true; EditorApplication.Step();` (каждый `Step` — кадр с unscaledDeltaTime 0,02).
   - **`execute_code`** компилируется как C# 6: без интерполяции строк, `UnityEngine.Object.Find...`.
   - **Ввод в тестах:** имитация через `InputState.Change(Mouse.current, MouseState)`. Нажатие кнопки — через `MouseState.WithButton`; `InputState.Change` на сам `leftButton` не работает.
-  - **Скриншоты** — в `Temp/Screenshots`.
+  - **Скриншоты** — в `Temp/Screenshots`. Обычный скриншот MCP снимает только камеру, без HUD.
+  - **Снимок вместе с HUD** (Overlay-UI и IMGUI, в разрешении Device Simulator): в `execute_code` вызвать `ScreenCapture.CaptureScreenshot("Temp/....png")`, затем `EditorApplication.Step()` — снимок пишется в конце кадра (нашла сессия «Шрифт и надписи», 2026-11-09).
+  - **Повернуть Device Simulator в Play Mode:** `Screen.orientation = ScreenOrientation.LandscapeLeft`. Переключатель `ControlOptions` SCREEN его не поворачивает: в симуляторе `Application.isMobilePlatform` = false.
   - **Ожидание перезагрузки:** фоновый цикл по `netstat` до появления порта 6400 (foreground `sleep` запрещён).
 
 ## Unity Remote 5 (тест на телефоне без сборки)
@@ -53,6 +56,7 @@ C#-навигация (найти символ, ссылки, обзор фай�
 | «Управление игроком» | [time-and-controls.md](time-and-controls.md) |
 | «Звук и музыка» | [audio.md](audio.md) |
 | «Шрифт и надписи» | [text.md](text.md) |
+| «Препятствия на дороге» | преграды на пути игрока; файл темы заведёт сама |
 
 - **Без «реализуй» — только обсуждение** (2026-11-07): «давай сначала обсуждать и без явной команды (например "реализуй") не приступать к реализации». Переслать идею другой сессии — не команда; пересылая, помечай «только обсуждение».
 - **Исправление — у владельца темы** (2026-11-05): «когда я прошу что то исправить это исправление передавалось нужной сессии, либо предложить создать новую сессию, если тема не подходит». Пересылать дословно.
