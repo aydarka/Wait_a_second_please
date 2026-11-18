@@ -172,8 +172,8 @@ public sealed class EnemyGunman : MonoBehaviour
         state = State.Hiding;
     }
 
-    // The agreed death, in game time: knocked back along the shot, a red splash behind the silhouette,
-    // the hat flying off, then the body sinks into the dark and a red stain stays behind.
+    // The death, in game time: the hit pose, then a rag doll pushed along the shot that stays lying where it
+    // falls; the hat and gun fly off, blood sprays along the shot and stains what it meets (EnemyDeath).
     public void Die(Vector3 shotDirection)
     {
         if (!configurationValid || state == State.Dead) return;
@@ -185,6 +185,8 @@ public sealed class EnemyGunman : MonoBehaviour
         if (cover == EnemyCover.Edge && exposure > 0f) exposure = 1f;
         deathPivot = transform.position;
         deathStartRotation = transform.rotation;
+        // The body may fall off a balcony or out of the crouch: nothing of it is cut away any more.
+        SetFloorCut(NoFloor);
         death.Begin(transform, shotDirection, spine.position, exposedPosition.y, lineOfFireBlockers);
     }
 
@@ -273,7 +275,7 @@ public sealed class EnemyGunman : MonoBehaviour
         CollectBodyRenderers();
         CapturePoses();
         body.Capture(transform);
-        death.Capture();
+        death.Capture(transform, gunBody);
     }
 
     private void CollectBodyRenderers()
@@ -399,11 +401,14 @@ public sealed class EnemyGunman : MonoBehaviour
     private void UpdateDeath(float deltaTime)
     {
         death.Advance(deltaTime);
-        aimWeight = Mathf.MoveTowards(aimWeight, 0f, deltaTime / lowerDuration);
-        transform.SetPositionAndRotation(deathPivot, death.Tilt() * deathStartRotation);
-        ApplyPose();
-        death.AfterPose(transform, spine, Camera.main);
-        if (death.Cutting(out float cut)) SetFloorCut(cut);
+        // Until the rag doll takes over, the body is posed as alive with the hit pose on top.
+        if (death.Posing)
+        {
+            transform.SetPositionAndRotation(deathPivot, deathStartRotation);
+            ApplyPose();
+            death.PoseHit(transform);
+        }
+        death.AfterPose(Camera.main);
     }
 
     private void UpdateState(float deltaTime)
