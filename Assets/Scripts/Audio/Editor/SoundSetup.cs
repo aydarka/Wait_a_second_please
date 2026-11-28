@@ -183,6 +183,7 @@ public static class SoundSetup
         Set(bank.clockTick, "clock_tick", 0.45f, 0.01f);
         Set(bank.clockTock, "clock_tock", 0.45f, 0.01f);
         Set(bank.tapMiss, "tap_miss", 0.5f, 0.03f);
+        Set(bank.dryFire, "dry_fire", 0.55f, 0.05f);
         Set(bank.hitNote, "hit_note", 0.5f, 0f);
         Set(bank.deathImpact, "death_impact", 1f, 0f);
         Set(bank.deathSwell, "death_swell", 0.7f, 0f);

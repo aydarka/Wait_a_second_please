@@ -1,6 +1,7 @@
 """Placeholder sounds for "Wait a second, please" (stage 1).
 
-Usage: python make_placeholders.py <output folder>
+Usage: python make_placeholders.py <output folder> [sound names...]
+With names, only those sounds are written; without, all of them.
 Writes mono 16-bit 44.1 kHz WAV files. Every sound is synthesized here, so they are free to use.
 Real recordings will replace the gunshots and impacts later; the bullet and slow-motion bed may stay.
 """
@@ -358,6 +359,22 @@ def tap_miss():
     return fade_edges(out, 0.0005, 0.03)
 
 
+def dry_fire():
+    # Trigger pulled on a pistol that is not ready: a light trigger tick, then the hammer snaps on steel 14 ms
+    # later. Small, bright and dry, with no low thump, so it never reads as a shot or as tap_miss (lower, with a
+    # thump). Own random generator, so generating it alone or with the rest gives the same file.
+    local = np.random.default_rng(31)
+    d = 0.1
+    out = np.zeros(int(round(d * SR)))
+    place(out, resonator(0.03, [5400, 8100], 0.0025), 0.0, 0.3)
+    place(out, high(local.standard_normal(int(round(0.0008 * SR))), 4000), 0.0, 0.15)
+    snap = high(local.standard_normal(int(round(0.0015 * SR))), 2500) * decay(0.0015, 0.0006, 0.0)
+    place(out, snap, 0.014, 1.2)
+    place(out, resonator(0.07, [3100, 4700, 6900, 9300], 0.0065), 0.014, 1.0)
+    place(out, resonator(0.04, [1150], 0.004), 0.014, 0.35)
+    return fade_edges(np.tanh(out * 1.4), 0.0003, 0.01)
+
+
 # ---------------------------------------------------------------- death
 
 def death_impact():
@@ -461,6 +478,7 @@ SOUNDS = {
     "clock_tick": clock_tick,
     "clock_tock": clock_tock,
     "tap_miss": tap_miss,
+    "dry_fire": dry_fire,
     "death_impact": death_impact,
     "death_swell": death_swell,
     "death_chord": death_chord,
@@ -469,8 +487,11 @@ SOUNDS = {
 
 if __name__ == "__main__":
     folder = sys.argv[1]
+    only = set(sys.argv[2:])
     os.makedirs(folder, exist_ok=True)
     for name, make in SOUNDS.items():
+        if only and name not in only:
+            continue
         x = make()
         write(folder, name, x, -3.0 if name.endswith("_loop") else -1.0)
         print(f"{name}: {len(x) / SR:.2f} s")

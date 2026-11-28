@@ -35,6 +35,7 @@ public sealed class SoundDirector : MonoBehaviour
     private AudioSource playerRight;
     private AudioSource ear;
     private AudioSource clock;
+    private AudioSource trigger;
     private AudioSource later;
     private AudioSource bed;
     private AudioSource heart;
@@ -103,7 +104,11 @@ public sealed class SoundDirector : MonoBehaviour
         playerRight.panStereo = 0.35f;
         ear = NewSource("Ear", playerGroup, false);
         clock = NewSource("Clock", playerGroup, false);
-        later = NewSource("Delayed", playerGroup, false);
+        // Its own source: the click comes 1-2 times while the pistol is drawn, and re-pitching Player Right would
+        // bend the draw sound still playing there.
+        trigger = NewSource("Trigger", playerGroup, false);
+        trigger.panStereo = 0.35f;
+        later =NewSource("Delayed", playerGroup, false);
         bed = NewLoop("Slow-Motion Bed", bank.slowMotionBed, playerGroup);
         heart = NewLoop("Heartbeat", bank.heartbeat, playerGroup);
         music = NewLoop("Music", bank.music, musicGroup);
@@ -120,6 +125,7 @@ public sealed class SoundDirector : MonoBehaviour
         CounterShot.Landed += OnCounterShotLanded;
         CounterShot.TapWindowOpened += OnTapWindowOpened;
         CounterShot.TapWindowClosed += OnTapWindowClosed;
+        CounterShot.DryTap += OnDryTap;
         TimeScaleController.SlowMotionEntered += OnSlowMotionEntered;
         TimeScaleController.SlowMotionExited += OnSlowMotionExited;
     }
@@ -134,6 +140,7 @@ public sealed class SoundDirector : MonoBehaviour
         CounterShot.Landed -= OnCounterShotLanded;
         CounterShot.TapWindowOpened -= OnTapWindowOpened;
         CounterShot.TapWindowClosed -= OnTapWindowClosed;
+        CounterShot.DryTap -= OnDryTap;
         TimeScaleController.SlowMotionEntered -= OnSlowMotionEntered;
         TimeScaleController.SlowMotionExited -= OnSlowMotionExited;
     }
@@ -308,6 +315,14 @@ public sealed class SoundDirector : MonoBehaviour
         if (fired || dead) return;
         PlayOn(player, bank.tapMiss);
         StartCoroutine(PlayAfter(playerRight, bank.gunHolster, 0.1f));
+    }
+
+    // A tap that fired nothing: a dry trigger click, the pistol is not ready. Every such tap clicks, early for a
+    // shot coming up (target set, points lost) or with no shot at all. Real time, from the pistol's side.
+    private void OnDryTap(EnemyGunman target, int earlyTaps)
+    {
+        if (dead) return;
+        PlayOn(trigger, bank.dryFire);
     }
 
     // Slow-motion in and out are heard only in TIME: DANGER, where they are the moments a threat begins and ends;

@@ -90,6 +90,10 @@ MonoBehaviour:
     clip: {fileID: 8300000, guid: 406e46b2b08f8c144825467c39db9366, type: 3}
     volume: 0.5
     pitchSpread: 0.03
+  dryFire:
+    clip: {fileID: 8300000, guid: 406010a5da8598e4784a7d987a7c772e, type: 3}
+    volume: 0.55
+    pitchSpread: 0.05
   hitNote:
     clip: {fileID: 8300000, guid: b45fae0a134d92a47b9fa9ee5f23dbfe, type: 3}
     volume: 0.5

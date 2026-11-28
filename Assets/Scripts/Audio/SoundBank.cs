@@ -52,6 +52,8 @@ public sealed class SoundBank : ScriptableObject
     public Sound clockTick = new Sound();
     public Sound clockTock = new Sound();
     public Sound tapMiss = new Sound();
+    [Tooltip("Dry trigger click on a tap that fired nothing (CounterShot.DryTap): the pistol is not ready.")]
+    public Sound dryFire = new Sound();
     [Tooltip("Short musical note in the music's key when the counter-shot lands.")]
     public Sound hitNote = new Sound();
     public Sound deathImpact = new Sound();
