@@ -2,8 +2,8 @@ using UnityEngine;
 
 // Leans the player sideways and up/down with the device tilt so incoming shots can be dodged.
 // The tilt sets where the player goes; how fast they get there thickens with slow motion (Dodge Time Share), so a dodge
-// in bullet time is a heavy, deliberate move. At the default the body is as slow as the bullets: slow motion gives time
-// to see and decide, not a faster body. The run's steps from CameraMovement on the same object are added on top.
+// in bullet time is a heavy, deliberate move. At the default the body is even slower than the bullets: slow motion gives
+// time to see and decide, not a faster body, and a dodge has to start early. The run's steps from CameraMovement on the same object are added on top.
 [DisallowMultipleComponent]
 public sealed class PlayerTiltDodge : MonoBehaviour
 {
@@ -22,8 +22,8 @@ public sealed class PlayerTiltDodge : MonoBehaviour
     private float cameraRollFactor = 0.4f;
     [SerializeField, Min(0f), Tooltip("Smoothing rate at normal time, per real-time second; higher follows the tilt more tightly.")]
     private float responsiveness = 18f;
-    [SerializeField, Range(0f, 1f), Tooltip("How much the dodge slows down with time. 0: the player moves in real time whatever the slow-down. 1: as slowed as the bullets, so slow motion no longer helps the dodge itself. In between: slower than in real time, yet quicker than the bullets.")]
-    private float dodgeTimeShare = 1f;
+    [SerializeField, Range(0f, 2f), Tooltip("How much the dodge slows down with time. 0: the player moves in real time whatever the slow-down. 1: as slowed as the bullets, so slow motion no longer helps the dodge itself. Above 1: slower than the bullets in slow motion, unchanged at normal time. Below 1: slower than in real time, yet quicker than the bullets.")]
+    private float dodgeTimeShare = 1.3f;
 
     private Vector2 basePosition;
     private Quaternion baseRotation;

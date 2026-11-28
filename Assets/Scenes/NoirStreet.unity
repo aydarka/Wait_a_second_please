@@ -309,6 +309,10 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CameraMovement
   speed: 6
+  stepLength: 3
+  stepDip: 0.15
+  stepSway: 0
+  stepRoll: 0
 --- !u!114 &1115829323
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -456,7 +460,7 @@ MonoBehaviour:
   invertVertical: 0
   cameraRollFactor: 0.4
   responsiveness: 18
-  dodgeTimeShare: 1
+  dodgeTimeShare: 1.3
 --- !u!1 &1277059556
 GameObject:
   m_ObjectHideFlags: 0
@@ -701,6 +705,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f902c8cd8c534f4aa1bf44c04146a238, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::TimeScaleController
+  showControlsButton: 0
   slowTimeScale: 0.03
   normalTimeScale: 1
   tiltDeadZone: 5

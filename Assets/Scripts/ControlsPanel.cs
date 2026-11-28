@@ -2,7 +2,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 // Small in-game menu in the top-right corner that switches ControlOptions, plus the camera fit for portrait screens.
-// Creates itself on launch; nothing needs adding to a scene.
+// Creates itself on launch; nothing needs adding to a scene. The scene's TimeScaleController can hide the button.
 [DisallowMultipleComponent]
 public sealed class ControlsPanel : MonoBehaviour
 {
@@ -28,11 +28,15 @@ public sealed class ControlsPanel : MonoBehaviour
     private Camera fittedCamera;
     private float baseFieldOfView;
 
+    // Whether the CONTROLS button is on screen (set by TimeScaleController from the scene). Off: no button and no menu,
+    // the corner takes presses like the rest of the screen; the saved choices and the portrait camera fit still apply.
+    public static bool ButtonShown { get; set; } = true;
+
     // Whether a pointer at this screen position (Input System coordinates) is on the menu,
     // so the press must not run time and the cursor must not tilt the player.
     public static bool Covers(Vector2 pointerPosition)
     {
-        if (instance == null || !instance.isActiveAndEnabled) return false;
+        if (instance == null || !instance.isActiveAndEnabled || !ButtonShown) return false;
         return instance.HitTest(pointerPosition) != Hit.None;
     }
 
@@ -49,6 +53,11 @@ public sealed class ControlsPanel : MonoBehaviour
 
     private void Update()
     {
+        if (!ButtonShown)
+        {
+            open = false;
+            return;
+        }
         var pointer = Pointer.current;
         if (!Application.isFocused || pointer == null || !pointer.press.wasPressedThisFrame) return;
         switch (HitTest(pointer.position.ReadValue()))
@@ -83,7 +92,7 @@ public sealed class ControlsPanel : MonoBehaviour
 
     private void OnGUI()
     {
-        if (Event.current.type != EventType.Repaint) return;
+        if (!ButtonShown || Event.current.type != EventType.Repaint) return;
         Layout();
         DrawButton(menuRect, "CONTROLS");
         if (!open) return;

@@ -86,8 +86,9 @@ public static class ControlOptions
         timeControl = PlayerPrefs.GetInt(TimeControlKey, (int)TimeControlMode.Danger) == (int)TimeControlMode.Tilt
             ? TimeControlMode.Tilt
             : TimeControlMode.Danger;
-        verticalDodge = PlayerPrefs.GetInt(VerticalDodgeKey, 1) != 0;
-        portrait = PlayerPrefs.GetInt(PortraitKey, 0) != 0;
+        // Defaults are the user's own test choices (2026-11-28): Danger time, no ducking or rising, portrait.
+        verticalDodge = PlayerPrefs.GetInt(VerticalDodgeKey, 0) != 0;
+        portrait = PlayerPrefs.GetInt(PortraitKey, 1) != 0;
     }
 
     private static void ApplyOrientation()

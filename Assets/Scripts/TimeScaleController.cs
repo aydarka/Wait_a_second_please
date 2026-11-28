@@ -12,6 +12,10 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class TimeScaleController : MonoBehaviour
 {
+    [Header("Controls menu")]
+    [SerializeField, Tooltip("Shows the CONTROLS button in the top-right corner. Off: no button and no menu, and the corner takes shots and restarts like the rest of the screen; the choices saved on the device still apply.")]
+    private bool showControlsButton = true;
+
     [Header("Tilt time control")]
     [SerializeField, Min(0f)] private float slowTimeScale = 0.03f;
     [SerializeField, Min(0f)] private float normalTimeScale = 1f;
@@ -133,6 +137,12 @@ public sealed class TimeScaleController : MonoBehaviour
         SlowMotionEntered = null;
         SlowMotionExited = null;
         InSlowMotion = false;
+    }
+
+    // The menu lives outside the scene, so the scene's choice reaches it on every load, even with this component off.
+    private void Awake()
+    {
+        ControlsPanel.ButtonShown = showControlsButton;
     }
 
     private void OnEnable()
@@ -334,6 +344,8 @@ public sealed class TimeScaleController : MonoBehaviour
 
     private void OnValidate()
     {
+        // Ticking the box during Play Mode shows or hides the button at once.
+        if (Application.isPlaying) ControlsPanel.ButtonShown = showControlsButton;
         slowTimeScale = Mathf.Max(0f, slowTimeScale);
         normalTimeScale = Mathf.Max(slowTimeScale, normalTimeScale);
         tiltDeadZone = Mathf.Max(0f, tiltDeadZone);
