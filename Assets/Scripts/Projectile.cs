@@ -89,6 +89,12 @@ public class Projectile : MonoBehaviour
     // A dodged bullet that passes this close to the eyes or closer counts as a close one, metres.
     public float CloseDistance => closeDistance;
 
+    // How far from the eyes this bullet crossed their plane, metres: set when it passes the player, before
+    // PassedPlayer and HitPlayer are raised, so read it inside the handler (the bullet goes back to the pool and
+    // flies again). Not clamped: a bullet that left the frame is a dodge even below HitRadius. Infinity until the
+    // crossing, and for a bullet the player outran.
+    public float MissDistance { get; private set; } = float.PositiveInfinity;
+
     // Hooks for sound and effects. PassedPlayer: a bullet went past the eyes without hitting, close or not
     // (the fly-by by the ear). HitPlayer: the bullet that ends the run, as it reaches the eyes.
     public static event Action<Projectile, bool> PassedPlayer;
@@ -147,6 +153,7 @@ public class Projectile : MonoBehaviour
         owner = pool;
         isFlying = true;
         passedPlayer = false;
+        MissDistance = float.PositiveInfinity;
         var view = Camera.main;
         eyesSeen = view != null ? view.transform.position : launchPosition;
         // The path is a straight line fixed at launch, so one look along it finds the cover it will strike.
@@ -226,10 +233,12 @@ public class Projectile : MonoBehaviour
         if (!Meet(view, out _, out Vector3 crossing, out float missDistance, out bool inFrame))
         {
             // The player outran a bullet slower than him; it never met his eyes.
+            MissDistance = float.PositiveInfinity;
             PassedPlayer?.Invoke(this, false);
             GameSession.ReportDodge(false);
             return;
         }
+        MissDistance = missDistance;
         if (missDistance <= hitRadius && inFrame)
         {
             HitPlayer?.Invoke(this);

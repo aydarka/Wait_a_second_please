@@ -39,6 +39,10 @@ public sealed class CounterShot : MonoBehaviour
     // fired or missed.
     public static event Action<float> TapWindowOpened;
     public static event Action<bool> TapWindowClosed;
+    // Hook for the score: the tap that fires a shot, raised just before TapWindowClosed(true) and Fired. Gives the
+    // enemy it is fired at, the real seconds from the ring's appearance to the tap, and the early taps this shot
+    // saw: taps from the close until its ring appeared, while the pistol was coming up (none of them fired).
+    public static event Action<EnemyGunman, float, int> Tapped;
 
     // Shots waiting for the tap, oldest first: one tap fires one of them.
     private static readonly List<CounterShot> waiting = new List<CounterShot>();
@@ -49,6 +53,7 @@ public sealed class CounterShot : MonoBehaviour
     private Renderer[] parts;
     private bool windowOpen;
     private float windowOpenedAt;
+    private int earlyTaps;
     private bool launched;
     private bool slowHeld;
     private float launchedAt;
@@ -97,6 +102,7 @@ public sealed class CounterShot : MonoBehaviour
         Landed = null;
         TapWindowOpened = null;
         TapWindowClosed = null;
+        Tapped = null;
         waiting.Clear();
         tapUsedFrame = -1;
     }
@@ -165,6 +171,7 @@ public sealed class CounterShot : MonoBehaviour
         if (view != null && waiting.Count > 0 && waiting[0] == this && TappedThisFrame())
         {
             tapUsedFrame = Time.frameCount;
+            Tapped?.Invoke(target, Time.unscaledTime - windowOpenedAt, earlyTaps);
             CloseWindow(true);
             Launch(view);
         }
@@ -177,10 +184,18 @@ public sealed class CounterShot : MonoBehaviour
         }
     }
 
-    // A tap anywhere but on the controls menu, not one another shot already took this frame.
-    private static bool TappedThisFrame()
+    // A tap while the pistol is still coming up fires nothing but counts against this shot's score. Judged after
+    // every shot's Update, so a tap that fired another shot waiting for it this frame is not counted.
+    private void LateUpdate()
     {
-        if (tapUsedFrame == Time.frameCount) return false;
+        if (!launched && !windowOpen && tapUsedFrame != Time.frameCount && PressedThisFrame()) earlyTaps++;
+    }
+
+    // A tap anywhere but on the controls menu, not one another shot already took this frame.
+    private static bool TappedThisFrame() => tapUsedFrame != Time.frameCount && PressedThisFrame();
+
+    private static bool PressedThisFrame()
+    {
         var pointer = Pointer.current;
         return pointer != null && pointer.press.wasPressedThisFrame && !ControlsPanel.Covers(pointer.position.ReadValue());
     }
