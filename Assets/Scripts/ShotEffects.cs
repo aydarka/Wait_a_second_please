@@ -162,6 +162,26 @@ public sealed class ShotEffects : MonoBehaviour
         if (instance != null) instance.RemoveRings(owner);
     }
 
+    // For lettering that lives inside a ring (the close points): the ring still in the air nearest to a point,
+    // within maxDistance metres, as a handle for TryGetRing. False when there is none.
+    public static bool TryFindRing(Vector3 near, out int ring, float maxDistance = float.PositiveInfinity)
+    {
+        ring = -1;
+        return instance != null && instance.FindRing(near, maxDistance, out ring);
+    }
+
+    // A ring found by TryFindRing as it is drawn now: its centre; the bullet's direction through it; its radius,
+    // opening included; and the share of its arc still standing, 1 until it starts to crumble into dashes and
+    // falling to 0. False once it has crumbled away, was cleared, or its place went to a newer ring.
+    public static bool TryGetRing(int ring, out Vector3 centre, out Vector3 axis, out float radius, out float standing)
+    {
+        centre = Vector3.zero;
+        axis = Vector3.forward;
+        radius = 0f;
+        standing = 0f;
+        return instance != null && instance.ReadRing(ring, out centre, out axis, out radius, out standing);
+    }
+
     // Death: the world goes black and only the shooter stays, drawn as a flat silhouette on top.
     // Though time has stopped, he steps out to where he fired from, gun raised over the shoulder.
     public static void Spotlight(Transform shooter)
@@ -363,6 +383,60 @@ public sealed class ShotEffects : MonoBehaviour
             ringGrowth[first + corner] = new Vector4(openTime, lineWidth, 0f, 0f);
         }
         ringsDirty = true;
+    }
+
+    // A ring handle is its slot and its seed: a slot taken by a newer ring has a new seed (seeds run up to 9999).
+    private const int RingHandleStride = 10000;
+
+    private bool FindRing(Vector3 near, float maxDistance, out int ring)
+    {
+        ring = -1;
+        float best = maxDistance * maxDistance;
+        for (int slot = 0; slot < RingCapacity; slot++)
+        {
+            if (!RingAge(slot, out _, out _)) continue;
+            float distance = (RingCentre(slot) - near).sqrMagnitude;
+            if (distance > best) continue;
+            best = distance;
+            ring = slot * RingHandleStride + (int)ringLives[slot * 4].w;
+        }
+        return ring >= 0;
+    }
+
+    // The same sums ShotRings runs on the ring, on the CPU: opening, and arc segments dropping out with age.
+    private bool ReadRing(int ring, out Vector3 centre, out Vector3 axis, out float radius, out float standing)
+    {
+        centre = Vector3.zero;
+        axis = Vector3.forward;
+        radius = 0f;
+        standing = 0f;
+        int slot = ring / RingHandleStride;
+        if (ring < 0 || slot >= RingCapacity || (int)ringLives[slot * 4].w != ring % RingHandleStride) return false;
+        if (!RingAge(slot, out float alive, out float age)) return false;
+        int first = slot * 4;
+        centre = RingCentre(slot);
+        Vector3 side = ringPositions[first + 1] - ringPositions[first];
+        Vector3 up = ringPositions[first + 3] - ringPositions[first];
+        axis = Vector3.Cross(side, up).normalized;
+        float open = Mathf.Clamp01(alive / Mathf.Max(ringGrowth[first].x, 1e-4f));
+        radius = ringShapes[first].w * (0.3f + 0.7f * open);
+        standing = 1f - Mathf.Clamp01(Mathf.Pow(age, 1.6f) * 1.05f);
+        return true;
+    }
+
+    // Game seconds since the ring was born and its age as a share of its life; false unless it is in the air.
+    private bool RingAge(int slot, out float alive, out float age)
+    {
+        Vector4 life = ringLives[slot * 4];
+        alive = Time.time - life.x;
+        age = alive / Mathf.Max(life.y, 1e-4f);
+        return age >= 0f && age < 1f;
+    }
+
+    private Vector3 RingCentre(int slot)
+    {
+        int first = slot * 4;
+        return (ringPositions[first] + ringPositions[first + 1] + ringPositions[first + 2] + ringPositions[first + 3]) * 0.25f;
     }
 
     private void RemoveRings(int owner)
