@@ -4,12 +4,13 @@ using UnityEngine;
 
 // The run's lettering on the HUD canvas. GameSession and ScoreKeeper say what happened; this says it on screen:
 // - the title at the start: "WAIT A SECOND," shouted, "please" typed under it on the right;
-// - the top-left corner: points (counting up to each new value), the chain multiplier "×3" stamped beside them
-//   from ×2 up, and the distance under them;
+// - the top-left corner: points (counting up as each award flies in, with a kick), the chain multiplier "×3"
+//   stamped beside them from ×2 up, and the distance under them;
 // - CLOSE ONE stamped in yellow after a close dodge, in the upper band, clear of the horizon where enemies stand;
 // - the death screen: TOO LATE slammed in with the red, then a typed report (points, "412 m · 7 close · 5 down",
 //   the best before this run or a stamped NEW BEST), then "tap to try again";
-// - the TAP hint for the counter-shot (TapHint) and the points earned, shown in the world (ScorePopups).
+// - the TAP hint for the counter-shot (TapHint) and the points earned, shown where they come from and flown into
+//   the score (ScorePopups).
 // Everything stays inside the screen's safe area and moves in real time. Sizes are CanvasScaler units
 // (1920 x 1080 reference); places are shares of the screen, as in the lettering moodboard.
 [DisallowMultipleComponent]
@@ -72,6 +73,9 @@ public sealed class GameHud : MonoBehaviour
     private const float HatchSeconds = 0.3f;
     private const float CloseHold = 0.45f;
     private const float CountUpSeconds = 0.3f;
+    // The points line jumps this much bigger when an award flies in, settling back.
+    private const float KickScale = 0.25f;
+    private const float KickSeconds = 0.2f;
     // The report types right after TOO LATE lands and is done before "tap to try again" at the restart delay.
     private const float ReportStartsAt = 0.4f;
     private const float ReportPointsPerChar = 0.03f;
@@ -105,6 +109,7 @@ public sealed class GameHud : MonoBehaviour
     private int countFrom;
     private int countTo;
     private float countStart = float.NegativeInfinity;
+    private float kickAt = float.NegativeInfinity;
 
     public static GameHud Create(Transform canvas)
     {
@@ -214,7 +219,7 @@ public sealed class GameHud : MonoBehaviour
         newBest = Caption("New Best", Lettering.Voice.ScreamHeavy, NewBestSize, NewBestWord, centre, TextAlignmentOptions.Center);
         newBest.Tilt = StampTilt;
         prompt = Caption("Restart Prompt", Lettering.Voice.Protocol, PromptSize, RestartWords + "_", centre, TextAlignmentOptions.Center);
-        popups = ScorePopups.Create(area);
+        popups = ScorePopups.Create(area, PointsLanding);
         tapHint = TapHint.Create(area);
 
         Layout();
@@ -265,23 +270,36 @@ public sealed class GameHud : MonoBehaviour
         GiveWayToRing();
     }
 
-    // New points are counted up to in a moment rather than jumping, easing out.
+    // Points count only once their number has flown in (ScorePopups), and are counted up to in a moment rather
+    // than jumping, easing out; arriving points kick the line.
     private void CountUp()
     {
-        int target = ScoreKeeper.Score;
+        int target = ScoreKeeper.Score - popups.PointsInFlight;
         float now = Time.unscaledTime;
         if (target != countTo)
         {
+            if (target > countTo) kickAt = now;
             countFrom = shownPoints;
             countTo = target;
             countStart = now;
         }
+        float kick = Mathf.Clamp01((now - kickAt) / KickSeconds);
+        float size = 1f + KickScale * (1f - kick) * (1f - kick);
+        if (points.rectTransform.localScale.x != size) points.rectTransform.localScale = new Vector3(size, size, 1f);
         float t = Mathf.Clamp01((now - countStart) / CountUpSeconds);
         int value = Mathf.RoundToInt(Mathf.Lerp(countFrom, countTo, 1f - (1f - t) * (1f - t)));
         if (value == shownPoints) return;
         shownPoints = value;
         points.text = Points(value);
         PlaceMultiplier();
+    }
+
+    // Where a flying award lands: the middle of the points line, from the safe area's centre.
+    private Vector2 PointsLanding()
+    {
+        Vector3 middle = points.rectTransform.TransformPoint(
+            new Vector3(points.GetPreferredValues(points.text).x * 0.5f, -PointsSize * 0.55f, 0f));
+        return (Vector2)area.InverseTransformPoint(middle) - area.rect.center;
     }
 
     // The multiplier follows the end of the points line, which grows by a digit now and then.
