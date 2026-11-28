@@ -165,6 +165,13 @@ public sealed class GameSession : MonoBehaviour
         Time.timeScale = 0f;
     }
 
+    // During the run, once every shot has had its Update to take a tap, the counter-shot judges the taps that
+    // fired nothing (the dry click). The death screen's tap only restarts.
+    private void LateUpdate()
+    {
+        if (!isOver) CounterShot.JudgeDryTap();
+    }
+
     private void OnDestroy()
     {
         // Scene reloads must not inherit the stopped time of a death if no controller takes over.

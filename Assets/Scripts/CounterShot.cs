@@ -43,9 +43,15 @@ public sealed class CounterShot : MonoBehaviour
     // enemy it is fired at, the real seconds from the ring's appearance to the tap, and the early taps this shot
     // saw: taps from the close until its ring appeared, while the pistol was coming up (none of them fired).
     public static event Action<EnemyGunman, float, int> Tapped;
+    // Hook for the dry click and the points lost: a tap in the run that fired nothing, once per tap. While a shot's
+    // pistol is still coming up the tap is early for it: target is that shot's enemy (the oldest, if several) and
+    // earlyTaps its count with this tap. Otherwise target is null and earlyTaps 0.
+    public static event Action<EnemyGunman, int> DryTap;
 
     // Shots waiting for the tap, oldest first: one tap fires one of them.
     private static readonly List<CounterShot> waiting = new List<CounterShot>();
+    // Shots whose pistol is still coming up, oldest first: a tap now is early for them.
+    private static readonly List<CounterShot> drawing = new List<CounterShot>();
     private static int tapUsedFrame = -1;
 
     private EnemyGunman target;
@@ -103,7 +109,9 @@ public sealed class CounterShot : MonoBehaviour
         TapWindowOpened = null;
         TapWindowClosed = null;
         Tapped = null;
+        DryTap = null;
         waiting.Clear();
+        drawing.Clear();
         tapUsedFrame = -1;
     }
 
@@ -117,6 +125,7 @@ public sealed class CounterShot : MonoBehaviour
         SetVisible(false);
         rings.Restart();
         HoldSlowMotion(true);
+        drawing.Add(this);
         gun = PlayerGun.Draw(this, enemy.TargetPoint);
         ShotEffects.BeginFocus(this, enemy, gun != null ? gun.Parts : null);
     }
@@ -162,6 +171,7 @@ public sealed class CounterShot : MonoBehaviour
             if (gun != null && !gun.IsUp) return;
             windowOpen = true;
             windowOpenedAt = Time.unscaledTime;
+            drawing.Remove(this);
             waiting.Add(this);
             TapWindowOpened?.Invoke(tapWindow);
         }
@@ -184,11 +194,22 @@ public sealed class CounterShot : MonoBehaviour
         }
     }
 
-    // A tap while the pistol is still coming up fires nothing but counts against this shot's score. Judged after
-    // every shot's Update, so a tap that fired another shot waiting for it this frame is not counted.
-    private void LateUpdate()
+    // A tap that fired nothing: GameSession calls this once a frame during the run, after every shot's Update, so a
+    // tap that fired a waiting shot this frame is not counted. While a pistol is coming up the tap is early for
+    // every such shot (counted against its score) and the pistol jerks like a dry trigger pull.
+    public static void JudgeDryTap()
     {
-        if (!launched && !windowOpen && tapUsedFrame != Time.frameCount && PressedThisFrame()) earlyTaps++;
+        if (tapUsedFrame == Time.frameCount || !PressedThisFrame()) return;
+        tapUsedFrame = Time.frameCount;
+        CounterShot early = null;
+        foreach (var shot in drawing)
+        {
+            if (shot == null) continue;
+            shot.earlyTaps++;
+            if (early == null) early = shot;
+        }
+        if (early != null) PlayerGun.DryFire();
+        DryTap?.Invoke(early != null ? early.target : null, early != null ? early.earlyTaps : 0);
     }
 
     // A tap anywhere but on the controls menu, not one another shot already took this frame.
@@ -227,6 +248,7 @@ public sealed class CounterShot : MonoBehaviour
     // Landing, a missed chance, losing the target or a scene reload all end the shot here.
     private void OnDestroy()
     {
+        drawing.Remove(this);
         CloseWindow(false);
         ShotEffects.EndFocus(this);
         HoldSlowMotion(false);

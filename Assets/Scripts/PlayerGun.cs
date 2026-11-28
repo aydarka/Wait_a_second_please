@@ -3,7 +3,8 @@ using UnityEngine;
 
 // The player's pistol, seen at the lower right only around a counter-shot. On a close dodge it is drawn up
 // from below the frame on real time, quick but visible even while time stands almost still; it kicks when
-// the shot leaves and drops back out of frame once every shot it fired has landed.
+// the shot leaves and drops back out of frame once every shot it fired has landed. A tap while it is still coming
+// up jerks it without a flash, like a dry trigger pull.
 // There is no hand, so the gun is placed by the top of its grip, kept just below the bottom edge of the
 // screen: the grip stays out of frame and only the slide and barrel come into view, as if held from below.
 [DisallowMultipleComponent]
@@ -35,6 +36,10 @@ public sealed class PlayerGun : MonoBehaviour
     private float kickAngle = 14f;
     [SerializeField, Min(0.01f), Tooltip("Real-time seconds the kick takes to settle.")]
     private float kickSeconds = 0.15f;
+    [SerializeField, Tooltip("Muzzle dip on a dry trigger pull (a tap before the gun is ready), degrees.")]
+    private float dryFireAngle = 5f;
+    [SerializeField, Min(0.01f), Tooltip("Real-time seconds the dry-fire jerk takes to settle.")]
+    private float dryFireSeconds = 0.12f;
 
     private static PlayerGun instance;
 
@@ -43,6 +48,7 @@ public sealed class PlayerGun : MonoBehaviour
     private Vector3 gripOffset;
     private float raised;
     private float kickStart = float.NegativeInfinity;
+    private float dryFireStart = float.NegativeInfinity;
     private Vector3 aimPoint;
     private bool hasAim;
 
@@ -81,6 +87,13 @@ public sealed class PlayerGun : MonoBehaviour
     }
 
     public void Kick() => kickStart = Time.unscaledTime;
+
+    // A tap while the gun is still coming up: a short jerk with no flash, like a trigger pulled on an empty
+    // chamber. Nothing while the gun is out of view.
+    public static void DryFire()
+    {
+        if (instance != null && instance.raised > 0f) instance.dryFireStart = Time.unscaledTime;
+    }
 
     private void Awake()
     {
@@ -121,6 +134,9 @@ public sealed class PlayerGun : MonoBehaviour
         // The kick turns the gun about the grip, so the muzzle climbs.
         float kick = Mathf.Clamp01(1f - (Time.unscaledTime - kickStart) / kickSeconds);
         if (kick > 0f) rotation = Quaternion.AngleAxis(-kickAngle * kick * kick, rotation * Vector3.right) * rotation;
+        // The dry pull jerks the other way: the muzzle dips, as a hand flinches for a shot that does not come.
+        float dry = Mathf.Clamp01(1f - (Time.unscaledTime - dryFireStart) / dryFireSeconds);
+        if (dry > 0f) rotation = Quaternion.AngleAxis(dryFireAngle * dry * dry, rotation * Vector3.right) * rotation;
         transform.SetPositionAndRotation(gripPosition - rotation * gripOffset, rotation);
     }
 
