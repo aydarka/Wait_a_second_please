@@ -20,6 +20,10 @@ public sealed class ScoreKeeper : MonoBehaviour
     private int closeMin = 50;
     [SerializeField, Min(0), Tooltip("Points for a bullet passing at the hit radius or nearer.")]
     private int closeMax = 200;
+    [SerializeField, Tooltip("Metres before the eyes along a close bullet's trail where its points sit: the nearest spot from the first value on that the camera sees, up to the second.")]
+    private Vector2 closeAnchorRange = new Vector2(1.5f, 6f);
+    [SerializeField, Range(0f, 0.45f), Tooltip("How far inside the screen edges, as a share of the screen, a close one's points must sit, so the number fits.")]
+    private float closeAnchorMargin = 0.18f;
 
     [Header("Kill")]
     [SerializeField, Min(0), Tooltip("Points for a tap at the very end of the window.")]
@@ -43,11 +47,14 @@ public sealed class ScoreKeeper : MonoBehaviour
 
     private static ScoreKeeper instance;
 
-    // Points awarded, with the multiplier already in them, and where in the world they were earned: the bullet as it
-    // passed for a close one, the enemy's hit point for a kill.
+    // Points awarded, with the multiplier already in them, and where in the world they were earned: for a close one a
+    // spot on the bullet's trail just before the eyes, among its rings and in the frame; for a kill the enemy's hit point.
     public static event Action<Kind, int, Vector3> Scored;
     // The chain multiplier changed: up after a kill, back to 1 after a missed tap window.
     public static event Action<int> MultiplierChanged;
+    // A tap while the pistol was still coming up lowered what this kill can give, by this many points with the
+    // multiplier in them; it comes at the tap. Once the cap is at its floor, early taps cost nothing and say nothing.
+    public static event Action<int> PointsLost;
 
     public static int Score => instance != null ? instance.score : 0;
     public static int Multiplier => instance != null ? instance.multiplier : 1;
@@ -74,6 +81,7 @@ public sealed class ScoreKeeper : MonoBehaviour
         instance = null;
         Scored = null;
         MultiplierChanged = null;
+        PointsLost = null;
         SceneManager.sceneLoaded -= OnSceneLoaded;
     }
 
@@ -108,6 +116,7 @@ public sealed class ScoreKeeper : MonoBehaviour
         CounterShot.TapWindowOpened += OnWindowOpened;
         CounterShot.TapWindowClosed += OnWindowClosed;
         CounterShot.Tapped += OnTapped;
+        CounterShot.DryTap += OnDryTap;
         CounterShot.Landed += OnLanded;
         GameSession.HitScreenClosing += OnRunOver;
     }
@@ -119,6 +128,7 @@ public sealed class ScoreKeeper : MonoBehaviour
         CounterShot.TapWindowOpened -= OnWindowOpened;
         CounterShot.TapWindowClosed -= OnWindowClosed;
         CounterShot.Tapped -= OnTapped;
+        CounterShot.DryTap -= OnDryTap;
         CounterShot.Landed -= OnLanded;
         GameSession.HitScreenClosing -= OnRunOver;
         PlayerPrefs.Save();
@@ -134,7 +144,30 @@ public sealed class ScoreKeeper : MonoBehaviour
     {
         if (over || !close) return;
         closes++;
-        Award(Kind.Close, ClosePoints(bullet.MissDistance, bullet.HitRadius, bullet.CloseDistance), bullet.transform.position);
+        Award(Kind.Close, ClosePoints(bullet.MissDistance, bullet.HitRadius, bullet.CloseDistance), CloseAnchor(bullet));
+    }
+
+    // The bullet has just crossed the plane of the eyes, mostly out of the frame by then. Its rings hang along the
+    // way it came, ahead of the player, so the points go there: back along its flight to the nearest spot in view.
+    private Vector3 CloseAnchor(Projectile bullet)
+    {
+        // The bullet faces along its flight from launch, so backwards is towards the shooter.
+        Vector3 back = -bullet.transform.forward;
+        Vector3 crossing = bullet.transform.position;
+        float near = Mathf.Max(0f, closeAnchorRange.x);
+        float far = Mathf.Max(near, closeAnchorRange.y);
+        var view = Camera.main;
+        if (view == null) return crossing + back * near;
+        // In near-normal time a bullet moves a metre or more a frame, so step back to where it crossed the eyes.
+        if (back.z > 0.01f) crossing += back * Mathf.Max(0f, (view.transform.position.z - crossing.z) / back.z);
+        for (float d = near; d <= far; d += 0.25f)
+        {
+            Vector3 point = crossing + back * d;
+            Vector3 v = view.WorldToViewportPoint(point);
+            float m = closeAnchorMargin;
+            if (v.z > 0f && v.x > m && v.x < 1f - m && v.y > m && v.y < 1f - m) return point;
+        }
+        return crossing + back * far;
     }
 
     private void OnWindowOpened(float realSeconds)
@@ -146,6 +179,15 @@ public sealed class ScoreKeeper : MonoBehaviour
     {
         if (over || target == null) return;
         pendingKills[target] = KillPoints(reactionSeconds, tapWindow, earlyTaps);
+    }
+
+    // A tap that fired nothing. Only one counted against a counter-shot still coming up (target set, earlyTaps
+    // including this one) can lower anything.
+    private void OnDryTap(EnemyGunman target, int earlyTaps)
+    {
+        if (over || target == null || earlyTaps <= 0) return;
+        int lost = (KillCap(earlyTaps - 1) - KillCap(earlyTaps)) * multiplier;
+        if (lost > 0) PointsLost?.Invoke(lost);
     }
 
     private void OnLanded(EnemyGunman target)
@@ -199,9 +241,11 @@ public sealed class ScoreKeeper : MonoBehaviour
     {
         float late = window > quickTap ? Mathf.InverseLerp(quickTap, window, reactionSeconds) : 0f;
         float byReaction = Mathf.Lerp(killMax, killMin, late);
-        float cap = Mathf.Max(killMin, killMax - earlyTapCost * Mathf.Max(0, earlyTaps));
-        return Round(Mathf.Min(byReaction, cap));
+        return Round(Mathf.Min(byReaction, KillCap(earlyTaps)));
     }
+
+    // The most a kill can give after this many early taps.
+    private int KillCap(int earlyTaps) => Mathf.Max(killMin, killMax - earlyTapCost * Mathf.Max(0, earlyTaps));
 
     private int Round(float points) => Mathf.RoundToInt(points / roundTo) * roundTo;
 }
