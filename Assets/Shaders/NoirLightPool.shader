@@ -6,8 +6,8 @@ Shader "WaitASecond/NoirLightPool"
     {
         [HDR] _Color ("Color", Color) = (0.95, 0.94, 0.9, 1)
         _LightFogScale ("Fog Scale (lower reaches further)", Range(0, 1)) = 0.55
-        [Toggle] _FogHatch ("Hatched Fog (thins into diagonal lines instead of turning grey)", Float) = 1
-        _HatchPixels ("Hatch Period (pixels at 1080p)", Range(2, 16)) = 6
+        [Toggle] _FogHatch ("Noir Fog (style set globally by NoirFogStyle; off is Unity's grey fog)", Float) = 1
+        _HatchPixels ("Hatch and Dot Period (pixels at 1080p)", Range(2, 16)) = 6
     }
 
     SubShader
@@ -34,6 +34,8 @@ Shader "WaitASecond/NoirLightPool"
                 float _HatchPixels;
             CBUFFER_END
 
+            #include "NoirFog.hlsl"
+
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -45,6 +47,7 @@ Shader "WaitASecond/NoirLightPool"
                 float4 positionCS : SV_POSITION;
                 float2 uv : TEXCOORD0;
                 float fogFactor : TEXCOORD1;
+                float objectFog : TEXCOORD2;
             };
 
             Varyings Vert(Attributes input)
@@ -53,6 +56,8 @@ Shader "WaitASecond/NoirLightPool"
                 output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
                 output.uv = input.uv * 2.0 - 1.0;
                 output.fogFactor = ComputeFogFactor(output.positionCS.z);
+                float3 origin = float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23);
+                output.objectFog = ComputeFogFactor(TransformWorldToHClip(origin).z);
                 return output;
             }
 
@@ -64,11 +69,9 @@ Shader "WaitASecond/NoirLightPool"
                 float fogFactor = input.fogFactor * _LightFogScale;
                 if (_FogHatch > 0.5)
                 {
-                    // Same diagonal hatching as the city: the pool thins into lines instead of greying.
-                    float period = _HatchPixels * max(_ScreenParams.y, 1.0) / 1080.0;
-                    float hatch = frac((input.positionCS.x + input.positionCS.y) / period);
-                    half visibility = saturate((ComputeFogIntensity(fogFactor) - 0.08) / 0.84);
-                    return half4(_Color.rgb, alpha * step(hatch, visibility));
+                    // The same fog style as the city: patterns cut holes in the pool, grey styles darken it.
+                    half paper = NoirFog(input.positionCS.xy, fogFactor, input.objectFog * _LightFogScale, _HatchPixels);
+                    return NoirFogIsPattern() ? half4(_Color.rgb, alpha * paper) : half4(_Color.rgb * paper, alpha);
                 }
                 return half4(MixFogColor(_Color.rgb, half3(0, 0, 0), fogFactor), alpha);
             }

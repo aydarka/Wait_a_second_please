@@ -98,6 +98,7 @@
 | `EnemySpot` | враги + окружение | метка для врага, тип укрытия |
 | `CityStreetSpawner` | окружение | бесконечная улица из сегментов, укрытия, метки, слой `StreetCover` |
 | `NoirRain` | окружение | дождь на камере, в игровом времени |
+| `NoirFogStyle` | окружение | стиль тумана улицы (штриховка, серый, ступени, точки) — эксперимент, на объекте Street |
 | `NoirPostEffects` | окружение | постобработка (контраст, зерно, виньетка) |
 | `Audio/SoundDirector` | звук | создаётся сам в сцене с `GameSession`: события игры → звуки, микшер по замедлению и фокусу, музыка |
 | `Audio/BulletVoice` | звук | голос пули (вешается во время игры): воздух, толчки колец, доплер, рёв у уха |
@@ -106,7 +107,7 @@
 | `PrefabPool` | общее | пул объектов |
 | `FloorSpawner`, `ReturnToPoolBehindPlayer` | старое | первый прототип (`SampleScene`) |
 
-**Шейдеры (`Assets/Shaders`):** `NoirCity`, `NoirLightPool` — окружение; `NoirEnemy` — враги; `ShotRings`, `ShotInk`, `ShotSolid`, `ShotSpotlight` — выстрел; `Lettering` — надписи.
+**Шейдеры (`Assets/Shaders`):** `NoirCity`, `NoirLightPool` и общий туман `NoirFog.hlsl` — окружение; `NoirEnemy` — враги; `ShotRings`, `ShotInk`, `ShotSolid`, `ShotSpotlight` — выстрел; `Lettering` — надписи.
 
 **Ресурсы, которые код грузит по имени,** лежат в `Assets/Resources`: материалы `Shot*`, префабы `PlayerBullet` и `PlayerGun`, ассет надписей `Lettering`, микшер `Audio/GameMixer` и банк звуков `Audio/SoundBank`. Звуки — в `Assets/Audio` (заготовки в `Placeholder`, их генератор — `Tools/Audio/make_placeholders.py`). Остальные материалы (в том числе `Yellow.mat` пули и `PlayerGun.mat`) — в `Assets/Materials`. Шрифты, их лицензии и атласы TextMeshPro — в `Assets/Fonts`; TMP Essential Resources — в `Assets/TextMesh Pro`. Модели препятствий — в `Assets/Models/Obstacles`, их префабы — в `Assets/Prefabs/Obstacles`. Модели собирают скрипты `Tools/Blender/*.py` в Blender через мост Unity MCP ([obstacles.md](obstacles.md)).
 

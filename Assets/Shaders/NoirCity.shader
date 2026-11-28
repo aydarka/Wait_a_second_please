@@ -32,8 +32,8 @@ Shader "WaitASecond/NoirCity"
 
         [Header(Fog)]
         _LightFogScale ("Fog Scale for Lit Pixels (lower reaches further)", Range(0, 1)) = 0.55
-        [Toggle] _FogHatch ("Hatched Fog (paper thins into diagonal lines instead of turning grey)", Float) = 1
-        _HatchPixels ("Hatch Period (pixels at 1080p)", Range(2, 16)) = 6
+        [Toggle] _FogHatch ("Noir Fog (style set globally by NoirFogStyle; off is Unity's grey fog)", Float) = 1
+        _HatchPixels ("Hatch and Dot Period (pixels at 1080p)", Range(2, 16)) = 6
     }
 
     SubShader
@@ -66,16 +66,7 @@ Shader "WaitASecond/NoirCity"
             float _HatchPixels;
         CBUFFER_END
 
-        // Fog without grey: where it would fade paper towards the ink-coloured fog, diagonal screen-space
-        // lines thin out instead, so the picture stays two-tone. Returns how much of the paper survives.
-        half HatchedFog(float2 pixel, float fogFactor)
-        {
-            // Keep the first metres solid and let the last faint lines go, so hatching only shows in the middle distance.
-            half visibility = saturate((ComputeFogIntensity(fogFactor) - 0.08) / 0.84);
-            float period = _HatchPixels * max(_ScreenParams.y, 1.0) / 1080.0;
-            float hatch = frac((pixel.x + pixel.y) / period);
-            return step(hatch, visibility);
-        }
+        #include "NoirFog.hlsl"
         ENDHLSL
 
         Pass
@@ -101,8 +92,12 @@ Shader "WaitASecond/NoirCity"
                 float4 face : TEXCOORD0;
                 float3 normalWS : TEXCOORD1;
                 float3 viewWS : TEXCOORD2;
-                // x: per-object seed, y: 1 on vertical faces, z: 1 on vertical faces looking at the street, w: fog factor.
-                float4 data : TEXCOORD3;
+                // x: per-object seed, y: 1 on vertical faces, z: 1 on vertical faces looking at the street.
+                // Not interpolated: interpolating even an equal value can change its last bit, and the hashes turn
+                // that bit into another building - a speckle of shop front and wall, or of lit and dark windows.
+                nointerpolation float3 data : TEXCOORD3;
+                // x: fog factor here, y: fog factor at the object's origin, for fog styles that give a whole building one tone.
+                float2 fog : TEXCOORD4;
             };
 
             float Hash11(float p)
@@ -152,11 +147,11 @@ Shader "WaitASecond/NoirCity"
                 float vertical = n.y < 0.5 ? 1.0 : 0.0;
                 // Street runs along Z through x = 0: a facade looks at it when its normal points back towards x = 0.
                 float facesStreet = abs(output.normalWS.x) > 0.5 && output.normalWS.x * origin.x < 0.0 ? 1.0 : 0.0;
-                output.data = float4(
+                output.data = float3(
                     Hash11(dot(origin, float3(0.1371, 0.7313, 0.4197))) * 97.0,
                     vertical,
-                    facesStreet,
-                    ComputeFogFactor(output.positionCS.z));
+                    facesStreet);
+                output.fog = float2(ComputeFogFactor(output.positionCS.z), ComputeFogFactor(TransformWorldToHClip(origin).z));
                 return output;
             }
 
@@ -212,11 +207,12 @@ Shader "WaitASecond/NoirCity"
                 }
 
                 // Exponential squared fog: scaling the factor by s raises visibility to the power s^2.
-                float fogFactor = input.data.w * lerp(1.0, _LightFogScale, light);
+                float fogScale = lerp(1.0, _LightFogScale, light);
+                float fogFactor = input.fog.x * fogScale;
                 if (_FogHatch > 0.5)
                 {
                     // Ink matches the black fog, so only paper needs to fade.
-                    tone *= HatchedFog(input.positionCS.xy, fogFactor);
+                    tone *= NoirFog(input.positionCS.xy, fogFactor, input.fog.y * fogScale, _HatchPixels);
                     return half4(lerp(_InkColor.rgb, _PaperColor.rgb, tone), 1.0);
                 }
                 half3 color = lerp(_InkColor.rgb, _PaperColor.rgb, tone);

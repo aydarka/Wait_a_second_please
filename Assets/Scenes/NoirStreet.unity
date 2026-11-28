@@ -129,6 +129,7 @@ GameObject:
   m_Component:
   - component: {fileID: 213026615}
   - component: {fileID: 213026614}
+  - component: {fileID: 213026616}
   m_Layer: 0
   m_Name: Street
   m_TagString: Untagged
@@ -168,6 +169,7 @@ MonoBehaviour:
   clearLane: 2.5
   coverLayerName: StreetCover
   groundLayerName: StreetGround
+  spotViewDistances: {x: 20, y: 35}
   buildingHeight: {x: 10, y: 30}
   buildingDepth: {x: 8, y: 16}
   setbackChance: 0.4
@@ -192,7 +194,7 @@ MonoBehaviour:
   lampHeight: 5.5
   lampArm: 1.5
   poolSize: {x: 4.2, y: 2.8}
-  backlightMaterial: {fileID: 2100000, guid: cf37d8265ac13fd49b2217c12850844a, type: 2}
+  backlightMaterial: {fileID: 0}
   backlightDistance: 150
   backlightSize: {x: 30, y: 14}
 --- !u!4 &213026615
@@ -210,6 +212,19 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &213026616
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 213026613}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ca1037d4b1c430944a110cc734eac674, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::NoirFogStyle
+  style: 1
 --- !u!1 &547430196
 GameObject:
   m_ObjectHideFlags: 0

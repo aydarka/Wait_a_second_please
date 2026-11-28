@@ -49,6 +49,8 @@ public sealed class CityStreetSpawner : MonoBehaviour
     private string coverLayerName = "StreetCover";
     [SerializeField, Tooltip("Layer of the road, pavements, alley floors and fire-escape landings: holds fallen bodies and props, lets bullets through.")]
     private string groundLayerName = "StreetGround";
+    [SerializeField, Tooltip("Distances before a spot (min, max) the player must see an enemy from when it steps out, metres.")]
+    private Vector2 spotViewDistances = new Vector2(20f, 35f);
 
     [Header("Buildings")]
     [SerializeField] private Vector2 buildingHeight = new Vector2(10f, 30f);
@@ -106,6 +108,26 @@ public sealed class CityStreetSpawner : MonoBehaviour
         public int UsedSpots;
     }
 
+    // The enemy's body, measured on the enemy prefab with the feet at zero: hat top 2.0 m standing and 1.35 m
+    // crouched behind low cover; head, chest, waist and knees for the visibility rays; shoulder for the gun arm.
+    private const float BodyRadius = 0.25f;
+    private const float BodyBottom = 0.3f;
+    private const float StandingTop = 2f;
+    private const float CrouchingTop = 1.35f;
+    private const float ShoulderHeight = 1.43f;
+    private const float ArmReach = 0.9f;
+    private const float ArmRadius = 0.1f;
+    private static readonly float[] BodyPoints = { 1.78f, 1.28f, 0.94f, 0.5f };
+    // Feet higher than this above the street make a raised spot (bridge, balcony, landing): the whole body must show.
+    private const float RaisedFeet = 1f;
+    // Clear height a standing enemy needs over the feet, with a margin.
+    private const float HeadRoom = 2.2f;
+
+    private const float DeckDepth = 3f;
+    private const float DeckThickness = 1.3f;
+    // How far beyond the deck along the street balconies and fire escapes keep their height limit.
+    private const float DeckMargin = 0.5f;
+
     private readonly List<BoxCollider> colliderBuffer = new List<BoxCollider>();
     private readonly Queue<Segment> activeSegments = new Queue<Segment>();
     private readonly Stack<Segment> spareSegments = new Stack<Segment>();
@@ -116,6 +138,12 @@ public sealed class CityStreetSpawner : MonoBehaviour
     private Transform backlight;
     private int coverLayer;
     private int groundLayer;
+    private float viewHeight;
+    // The bridge planned for the segment being laid out: its span along the street and its height.
+    private bool hasDeck;
+    private Vector2 deckZ;
+    private float deckBottom;
+    private float deckTop;
     private float nextSegmentZ;
     private int segmentIndex;
     private bool configurationValid;
@@ -135,6 +163,8 @@ public sealed class CityStreetSpawner : MonoBehaviour
         quadMesh = BorrowPrimitiveMesh(PrimitiveType.Quad);
         coverLayer = FindLayer(coverLayerName, "cover");
         groundLayer = FindLayer(groundLayerName, "ground");
+        // The camera's resting height: where the player looks from when nothing is dodged.
+        viewHeight = player.position.y;
         if (carMesh != null)
         {
             // The car model's pivot is off its middle; placement works from the mesh bounds instead.
@@ -226,10 +256,17 @@ public sealed class CityStreetSpawner : MonoBehaviour
                 new Vector3(0.12f, pavementHeight + 0.01f, segmentLength));
         }
 
+        // The bridge is chosen before the sides, so balconies and fire escapes keep clear of its deck.
+        // An alley on either side still cancels it.
+        hasDeck = Random.value < bridgeChance;
+        float deckY = Random.Range(8f, 13f);
+        deckZ = new Vector2(zMid - DeckDepth * 0.5f, zMid + DeckDepth * 0.5f);
+        deckBottom = deckY - DeckThickness * 0.5f;
+        deckTop = deckY + DeckThickness * 0.5f;
         bool leftWall = LayoutSide(segment, -1f, z0, frontX);
         bool rightWall = LayoutSide(segment, 1f, z0, frontX);
-        if (leftWall && rightWall && Random.value < bridgeChance)
-            LayoutBridge(segment, zMid, frontX);
+        if (hasDeck && leftWall && rightWall)
+            LayoutBridge(segment, zMid, frontX, deckY);
 
         bool lampHere = index % lampEverySegments == 0;
         float lampSide = (index / lampEverySegments) % 2 == 0 ? -1f : 1f;
@@ -242,6 +279,7 @@ public sealed class CityStreetSpawner : MonoBehaviour
             segment.Pieces[i].gameObject.SetActive(false);
         for (int i = segment.UsedSpots; i < segment.Spots.Count; i++)
             segment.Spots[i].gameObject.SetActive(false);
+        ActivateSpots(segment);
     }
 
     // Returns whether this side has a continuous wall along the segment (bridges need one on both sides).
@@ -285,14 +323,9 @@ public sealed class CityStreetSpawner : MonoBehaviour
                     new Vector3(depth - inset, extra, Mathf.Max(2f, length - inset)));
             }
 
-            if (length >= 5f && Random.value < fireEscapeChance)
-            {
-                LayoutFireEscape(segment, side, inner, zCentre, height);
-            }
-            else if (length >= 4f && height > firstFloor + floorHeight && Random.value < balconyChance)
-            {
+            bool fireEscape = length >= 5f && Random.value < fireEscapeChance && LayoutFireEscape(segment, side, inner, zCentre, height);
+            if (!fireEscape && length >= 4f && height > firstFloor + floorHeight && Random.value < balconyChance)
                 LayoutBalcony(segment, side, inner, zCentre + Random.Range(-0.3f, 0.3f) * (length - 3f), height);
-            }
             if (length >= 4f && Random.value < doorChance)
                 LayoutDoor(segment, side, inner, zCentre + Random.Range(-0.3f, 0.3f) * (length - 3f));
             cursor += length;
@@ -301,11 +334,16 @@ public sealed class CityStreetSpawner : MonoBehaviour
     }
 
     // Platforms, rails and ladders thin enough that the inked edges draw them as white lines.
-    private void LayoutFireEscape(Segment segment, float side, float facadeX, float zCentre, float height)
+    // Returns false when there is no room for even one landing (under a low bridge).
+    private bool LayoutFireEscape(Segment segment, float side, float facadeX, float zCentre, float height)
     {
-        int floors = Mathf.Min(fireEscapeFloors, Mathf.FloorToInt((height - firstFloor - 1f) / floorHeight));
         const float platformDepth = 1.1f;
         const float platformLength = 3.2f;
+        int floors = Mathf.Min(fireEscapeFloors, Mathf.FloorToInt((height - firstFloor - 1f) / floorHeight));
+        // Under the bridge deck the stairs stop a full body height below it.
+        if (UnderDeck(zCentre - platformLength * 0.5f, zCentre + platformLength * 0.5f))
+            floors = Mathf.Min(floors, Mathf.FloorToInt((deckBottom - HeadRoom - firstFloor - 0.2f) / floorHeight) + 1);
+        if (floors < 1) return false;
         float platformX = side * (facadeX - platformDepth * 0.5f);
         float ladderRun = platformLength - 0.6f;
         float ladderLength = Mathf.Sqrt(ladderRun * ladderRun + floorHeight * floorHeight);
@@ -325,29 +363,79 @@ public sealed class CityStreetSpawner : MonoBehaviour
             Cube(segment, propMaterial, new Vector3(platformX, y + floorHeight * 0.5f, zCentre),
                 new Vector3(0.5f, 0.05f, ladderLength), Quaternion.Euler(-slope, 0f, 0f));
         }
+        return true;
     }
 
-    // A balcony with a 1 m parapet in front of a lit window: low cover with paper behind the enemy.
+    // Whether a facade fitting spanning these z along the street sits under or beside this segment's bridge deck.
+    private bool UnderDeck(float zFrom, float zTo)
+    {
+        return hasDeck && zTo > deckZ.x - DeckMargin && zFrom < deckZ.y + DeckMargin;
+    }
+
+    // A balcony with an open railing in front of a lit window: the enemy stands there in full, a black figure on paper.
     private void LayoutBalcony(Segment segment, float side, float facadeX, float z, float height)
     {
-        int floors = Mathf.Clamp(Mathf.FloorToInt((height - firstFloor) / floorHeight), 1, balconyFloors);
-        int floor = Random.Range(0, floors);
         const float depth = 1.2f;
         const float length = 2.4f;
-        const float parapet = 1f;
-        // The slab sits just under a window row so the parapet top meets the sill.
+        int floors = Mathf.Clamp(Mathf.FloorToInt((height - firstFloor) / floorHeight), 1, balconyFloors);
+        // The slab sits just under a window row. Beside a bridge only floors with a full body height under
+        // the deck, or above it, will do.
+        bool underDeck = UnderDeck(z - length * 0.5f, z + length * 0.5f);
+        int allowed = 0;
+        int floor = -1;
+        for (int f = 0; f < floors; f++)
+        {
+            float top = firstFloor + f * floorHeight + 0.65f;
+            if (underDeck && top + HeadRoom > deckBottom && top - 0.16f < deckTop) continue;
+            // Pick one of the allowed floors with equal chance.
+            if (Random.Range(0, ++allowed) == 0) floor = f;
+        }
+        if (floor < 0) return;
+
         float slabTop = firstFloor + floor * floorHeight + 0.65f;
         float x = side * (facadeX - depth * 0.5f);
         Solid(segment, propMaterial, new Vector3(x, slabTop - 0.08f, z), new Vector3(depth, 0.16f, length));
-        Solid(segment, propMaterial, new Vector3(side * (facadeX - depth + 0.06f), slabTop + parapet * 0.5f, z),
-            new Vector3(0.12f, parapet, length));
-        // The end parapets stop at the front one: overlapping corners would share faces and flicker.
+        float frontX = side * (facadeX - depth + RailBar * 0.5f);
+        Railing(segment, new Vector3(frontX, slabTop, z - length * 0.5f + RailBar * 0.5f),
+            new Vector3(frontX, slabTop, z + length * 0.5f - RailBar * 0.5f), true, true);
+        // The end railings start behind the front one, so no two rails share faces.
         for (int end = -1; end <= 1; end += 2)
-            Solid(segment, propMaterial, new Vector3(side * (facadeX - (depth - 0.12f) * 0.5f), slabTop + parapet * 0.5f,
-                z + end * (length * 0.5f - 0.06f)), new Vector3(depth - 0.12f, parapet, 0.12f));
+        {
+            float endZ = z + end * (length * 0.5f - RailBar * 0.5f);
+            Railing(segment, new Vector3(frontX + side * RailBar, slabTop, endZ), new Vector3(side * facadeX, slabTop, endZ), false, true);
+        }
         Cube(segment, lightPanelMaterial, new Vector3(side * (facadeX - 0.02f), slabTop + 1.1f, z), new Vector3(0.04f, 2.2f, 1.3f));
-        // Close behind the end parapet that faces the player, so the line of fire down to the street clears it.
-        Spot(segment, new Vector3(x, slabTop, z - length * 0.5f + 0.5f), EnemyCover.Low, Vector3.zero, parapet);
+        // Near the front railing and the end that faces the player, so the street sees the enemy from head to knees.
+        Spot(segment, new Vector3(side * (facadeX - depth + 0.4f), slabTop, z - length * 0.5f + 0.6f), EnemyCover.None, Vector3.zero, 0f);
+    }
+
+    private const float RailHeight = 1.05f;
+    private const float RailBar = 0.05f;
+    private const float RailPost = 0.04f;
+    private const float RailPostSpacing = 1.2f;
+
+    // An open railing along x or z from one foot point to another: a top and a middle rail that catch a falling body
+    // (ground layer, bullets pass), and posts thinner than the rails so where they cross no faces are shared.
+    private void Railing(Segment segment, Vector3 from, Vector3 to, bool postAtStart, bool postAtEnd)
+    {
+        Vector3 along = to - from;
+        float length = along.magnitude;
+        if (length < 0.01f) return;
+        bool alongX = Mathf.Abs(along.x) > Mathf.Abs(along.z);
+        Vector3 railScale = alongX ? new Vector3(length, RailBar, RailBar) : new Vector3(RailBar, RailBar, length);
+        Vector3 middle = (from + to) * 0.5f;
+        Place(segment, cubeMesh, propMaterial, middle + Vector3.up * (RailHeight - RailBar * 0.5f), Quaternion.identity, railScale,
+            PieceCollision.Ground);
+        Place(segment, cubeMesh, propMaterial, middle + Vector3.up * (RailHeight * 0.5f), Quaternion.identity, railScale,
+            PieceCollision.Ground);
+        int gaps = Mathf.Max(1, Mathf.RoundToInt(length / RailPostSpacing));
+        float postHeight = RailHeight - RailBar;
+        for (int i = 0; i <= gaps; i++)
+        {
+            if ((i == 0 && !postAtStart) || (i == gaps && !postAtEnd)) continue;
+            Vector3 foot = Vector3.Lerp(from, to, i / (float)gaps);
+            Cube(segment, propMaterial, foot + Vector3.up * (postHeight * 0.5f), new Vector3(RailPost, postHeight, RailPost));
+        }
     }
 
     // A doorway niche between two piers, lit from inside; the enemy waits in the shadow of the nearer pier.
@@ -356,7 +444,8 @@ public sealed class CityStreetSpawner : MonoBehaviour
         const float pierDepth = 0.8f;
         const float pierWidth = 0.5f;
         const float opening = 1.4f;
-        const float doorHeight = 2.4f;
+        // 2.45 m clear above the pavement: an enemy with a hat is 2.0 m tall.
+        const float doorHeight = 2.6f;
         float pierX = side * (facadeX - pierDepth * 0.5f);
         for (int end = -1; end <= 1; end += 2)
             Solid(segment, propMaterial, new Vector3(pierX, (doorHeight + 0.35f) * 0.5f, z + end * (opening + pierWidth) * 0.5f),
@@ -369,19 +458,20 @@ public sealed class CityStreetSpawner : MonoBehaviour
             EnemyCover.Edge, new Vector3(-side * pierDepth, 0f, 0f), 0f);
     }
 
-    private void LayoutBridge(Segment segment, float z, float frontX)
+    // A footbridge across the street with open railings: an enemy up there is seen in full against the sky.
+    private void LayoutBridge(Segment segment, float z, float frontX, float y)
     {
-        const float deckDepth = 3f;
-        const float deckThickness = 1.3f;
-        float y = Random.Range(8f, 13f);
         float span = frontX * 2f + 2f;
-        Solid(segment, buildingMaterial, new Vector3(0f, y, z), new Vector3(span, deckThickness, deckDepth));
-        float deckTop = y + deckThickness * 0.5f;
+        Solid(segment, buildingMaterial, new Vector3(0f, y, z), new Vector3(span, DeckThickness, DeckDepth));
+        float top = y + DeckThickness * 0.5f;
         for (int end = -1; end <= 1; end += 2)
-            Solid(segment, propMaterial, new Vector3(0f, deckTop + 0.5f, z + end * (deckDepth * 0.5f - 0.08f)), new Vector3(span, 1f, 0.16f));
-        // Just behind the parapet on the player's side: from 8-13 m up, a spot deeper on the deck could not shoot over it.
-        Spot(segment, new Vector3(Random.Range(-frontX + 1f, frontX - 1f), deckTop, z - deckDepth * 0.5f + 0.55f),
-            EnemyCover.Low, Vector3.zero, 1f);
+        {
+            float railZ = z + end * (DeckDepth * 0.5f - RailBar * 0.5f);
+            Railing(segment, new Vector3(-frontX, top, railZ), new Vector3(frontX, top, railZ), true, true);
+        }
+        // Close behind the railing on the player's side, so the deck's edge hides no more than the feet.
+        Spot(segment, new Vector3(Random.Range(-frontX + 1f, frontX - 1f), top, z - DeckDepth * 0.5f + 0.45f),
+            EnemyCover.None, Vector3.zero, 0f);
     }
 
     // Cars and barriers along the kerb on one side of the road, never inside the player's lane.
@@ -497,11 +587,61 @@ public sealed class CityStreetSpawner : MonoBehaviour
             segment.Spots.Add(spot);
         }
         segment.UsedSpots++;
+        // Switched off until the whole segment stands and the spot passes its checks (ActivateSpots);
+        // re-enabling then re-registers it and frees it for a new enemy.
+        spot.gameObject.SetActive(false);
         spot.transform.position = feet;
         spot.SetCover(cover, offsetToExposed, coverHeight);
-        // Re-enabling re-registers the spot and frees it for a new enemy.
-        spot.gameObject.SetActive(false);
-        spot.gameObject.SetActive(true);
+    }
+
+    // Spots rejected because an enemy there would stand in geometry or stay hidden when it steps out.
+    public int RejectedSpots { get; private set; }
+
+    private void ActivateSpots(Segment segment)
+    {
+        if (segment.UsedSpots == 0) return;
+        // The pieces just moved; queries must see them where they are now.
+        Physics.SyncTransforms();
+        for (int i = 0; i < segment.UsedSpots; i++)
+        {
+            EnemySpot spot = segment.Spots[i];
+            bool fits = SpotFits(spot);
+            if (!fits) RejectedSpots++;
+            spot.gameObject.SetActive(fits);
+        }
+    }
+
+    // An enemy's body must not touch anything while hidden or stepped out, its gun arm must not go into cover,
+    // and once out it must show to the street: from head to knees on a raised spot, to the waist beside an edge,
+    // head and chest over low cover on the ground (its legs are behind the car or block by design).
+    private bool SpotFits(EnemySpot spot)
+    {
+        int cover = 1 << coverLayer;
+        int solid = cover | (1 << groundLayer);
+        Vector3 hidden = spot.HiddenPosition;
+        Vector3 exposed = spot.ExposedPosition;
+        if (BodyHits(hidden, spot.Cover == EnemyCover.Low ? CrouchingTop : StandingTop, solid) || BodyHits(exposed, StandingTop, solid))
+            return false;
+
+        int points = exposed.y > RaisedFeet ? BodyPoints.Length : spot.Cover == EnemyCover.Low ? 2 : 3;
+        for (int v = 0; v < 2; v++)
+        {
+            var eye = new Vector3(0f, viewHeight, exposed.z - (v == 0 ? spotViewDistances.x : spotViewDistances.y));
+            for (int p = 0; p < points; p++)
+                if (Physics.Linecast(eye, exposed + Vector3.up * BodyPoints[p], cover, QueryTriggerInteraction.Ignore))
+                    return false;
+            Vector3 shoulder = exposed + Vector3.up * ShoulderHeight;
+            Vector3 aim = Vector3.ProjectOnPlane(eye - shoulder, Vector3.up).normalized;
+            if (Physics.CheckCapsule(shoulder, shoulder + aim * ArmReach, ArmRadius, cover, QueryTriggerInteraction.Ignore))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool BodyHits(Vector3 feet, float top, int mask)
+    {
+        return Physics.CheckCapsule(feet + Vector3.up * (BodyBottom + BodyRadius), feet + Vector3.up * (top - BodyRadius),
+            BodyRadius, mask, QueryTriggerInteraction.Ignore);
     }
 
     private void Place(Segment segment, Mesh mesh, Material material, Vector3 position, Quaternion rotation, Vector3 scale,
