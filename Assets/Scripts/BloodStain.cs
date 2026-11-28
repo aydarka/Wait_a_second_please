@@ -62,7 +62,8 @@ public sealed class BloodStain : MonoBehaviour
             {
                 // From the blob's lower rim, so the run shows below it rather than inside it.
                 Start = down * Lerp(0.24f, 0.3f, random) + across * Lerp(-0.2f, 0.2f, random),
-                Width = Lerp(0.02f, 0.035f, random),
+                // Comic-thick, so a run reads from across the street on a phone.
+                Width = Lerp(0.035f, 0.055f, random),
                 Length = Lerp(lengthRange.x, Mathf.Max(lengthRange.x, lengthRange.y), random) / size,
                 Duration = Mathf.Max(0.1f, Lerp(durationRange.x, Mathf.Max(durationRange.x, durationRange.y), random)),
             };
@@ -104,7 +105,8 @@ public sealed class BloodStain : MonoBehaviour
         dripsDone = UpdateDrips();
     }
 
-    // A run is a strip narrowing to a round bead at its end; it slows as it runs out. True once all have stopped.
+    // A run is a strip narrowing to a round bead at its end. It shoots down at once, so it is seen while the
+    // player still looks, then slows as the blood runs out. True once all have stopped.
     private bool UpdateDrips()
     {
         bool done = true;
@@ -114,7 +116,8 @@ public sealed class BloodStain : MonoBehaviour
             var drip = drips[i];
             float progress = Mathf.Clamp01(age / drip.Duration);
             if (progress < 1f) done = false;
-            float length = drip.Length * Mathf.SmoothStep(0f, 1f, progress);
+            float eased = 1f - (1f - progress) * (1f - progress) * (1f - progress);
+            float length = drip.Length * eased;
             Vector2 tip = drip.Start + down * length;
             float bead = drip.Width * Mathf.Lerp(0.6f, 1.1f, progress);
             int v = i * VerticesPerDrip;

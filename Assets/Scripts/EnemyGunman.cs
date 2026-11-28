@@ -32,15 +32,32 @@ public sealed class EnemyGunman : MonoBehaviour
 
     [Header("Waiting pose")]
     [SerializeField, Tooltip("Barrel direction while waiting, in the enemy's space: x to the gun side, y up, z towards the player.")]
-    private Vector3 idleBarrelDirection = new Vector3(0.35f, 1f, 0.1f);
+    private Vector3 idleBarrelDirection = new Vector3(0.15f, 1f, 0.25f);
     [SerializeField, Tooltip("Free arm direction while waiting, in the enemy's space.")]
     private Vector3 idleSupportArmDirection = new Vector3(-0.2f, -1f, 0.1f);
+
+    [Header("Gun arm")]
+    [SerializeField, Tooltip("One-handed pistol: the gun arm reaches out to aim and the free arm hangs. Off for a two-handed gun held as the prefab is posed.")]
+    private bool oneHanded = true;
+    [SerializeField, Tooltip("Gun arm reaching out to aim, in the enemy's space; the body then turns so the barrel meets the player's eyes.")]
+    private Vector3 aimArmDirection = new Vector3(-0.15f, 0.05f, 1f);
+    [SerializeField, Tooltip("Upper gun arm while waiting, in the enemy's space: elbow down by the side.")]
+    private Vector3 idleGunUpperArmDirection = new Vector3(0.2f, -1f, 0.25f);
+    [SerializeField, Tooltip("Gun forearm while waiting, in the enemy's space: bent up, the pistol raised by the face.")]
+    private Vector3 idleGunForearmDirection = new Vector3(0.05f, 1f, 0.45f);
+
+    [Header("Look")]
+    [SerializeField, Tooltip("A second hat, worn by some enemies for variety.")] private Mesh alternateHat;
+    [SerializeField, Min(0.01f), Tooltip("Size of the second hat against the first.")] private float alternateHatScale = 1.22f;
+    [SerializeField, Range(0f, 1f)] private float alternateHatChance = 0.5f;
 
     [Header("Legs, hips, crouch and side steps")]
     [SerializeField] private EnemyBody body = new EnemyBody();
 
     [Header("Death: knocked back, blood, hat flying off")]
     [SerializeField] private EnemyDeath death = new EnemyDeath();
+    [SerializeField, Tooltip("How often the counter-shot hits the chest, head, right shoulder and left shoulder (relative weights).")]
+    private Vector4 hitZoneWeights = new Vector4(0.4f, 0.2f, 0.2f, 0.2f);
 
     [Header("Cover")]
     [SerializeField, Min(0f), Tooltip("Muzzle height above the feet when standing to shoot, for checks made before showing.")]
@@ -81,8 +98,10 @@ public sealed class EnemyGunman : MonoBehaviour
     private float burstSpread = 0.12f;
     [SerializeField, Min(0), Tooltip("Times the enemy shows itself to shoot; each ends in burstSize bullets.")]
     private int maxBursts = 3;
-    [SerializeField, Min(0f), Tooltip("Stays out after the shot so the recoil reads.")]
+    [SerializeField, Min(0f), Tooltip("Stays out after the shot so the recoil reads; the next shooter may start after this.")]
     private float holdAfterShot = 0.25f;
+    [SerializeField, Min(0f), Tooltip("Stays out this much longer than its bullet takes to reach the player, so a close dodge never finds it ducking.")]
+    private float flightMargin = 0.1f;
     [SerializeField, Min(0.01f)] private float lowerDuration = 0.4f;
     [SerializeField, Min(0f), Tooltip("Degrees per game second.")] private float turnSpeed = 240f;
 
@@ -100,6 +119,19 @@ public sealed class EnemyGunman : MonoBehaviour
     private CameraMovement runner;
     private Transform muzzle;
     private Transform gunBody;
+    private Transform headBone;
+    private Transform rightShoulder;
+    private Transform gunUpperArm;
+    private Transform gunForearm;
+    private Quaternion aimGunUpperArmRotation;
+    private Quaternion aimGunForearmRotation;
+    private Quaternion idleGunUpperArmRotation;
+    private Quaternion idleGunForearmRotation;
+    private MeshFilter hatFilter;
+    private Mesh firstHat;
+    private Vector3 firstHatScale;
+    private HitZone hitZone;
+    private bool zoneChosen;
     private Renderer[] bodyRenderers;
     private MaterialPropertyBlock properties;
     private Quaternion aimHandRotation;
@@ -130,6 +162,8 @@ public sealed class EnemyGunman : MonoBehaviour
     private int burstsFired;
     private int burstsBeforeHold;
     private bool holdsShooterSlot;
+    private float bulletFlight;
+    private float slotTimer;
     private Vector3 deathPivot;
     private Quaternion deathStartRotation;
 
@@ -147,12 +181,27 @@ public sealed class EnemyGunman : MonoBehaviour
         hiddenTime = new Vector2(Mathf.Max(0f, hiddenSeconds.x), Mathf.Max(hiddenSeconds.x, hiddenSeconds.y));
         engageDistance = Mathf.Max(minFireDistance, startDistance);
     }
-    // Where the player's answering bullet should go: the chest in the current pose.
-    public Vector3 TargetPoint => configurationValid ? spine.position : transform.position + Vector3.up * exposedMuzzleHeight;
+    // Where the player's answering bullet goes, in the current pose: the part of the body chosen for this hit
+    // when the enemy was held for the counter-shot (chest, head or a shoulder), the chest until then.
+    public Vector3 TargetPoint
+    {
+        get
+        {
+            if (!configurationValid) return transform.position + Vector3.up * exposedMuzzleHeight;
+            if (!zoneChosen) return spine.position;
+            switch (hitZone)
+            {
+                case HitZone.Head: return headBone != null ? headBone.position + Vector3.up * 0.08f : spine.position;
+                case HitZone.RightShoulder: return rightShoulder != null ? rightShoulder.position : spine.position;
+                case HitZone.LeftShoulder: return supportUpperArm.position;
+                default: return spine.position;
+            }
+        }
+    }
 
     // The player may answer this enemy's shot: it stops hiding and shooting, comes back out with its own
     // step or stand-up if it already ducked, and stays in the open, gun over the shoulder, until Die
-    // or ReleaseExposed.
+    // or ReleaseExposed. Where the answer will hit is chosen now, so the ring can sit there.
     public void HoldExposed()
     {
         if (!configurationValid || state == State.Dead || state == State.Held) return;
@@ -161,6 +210,7 @@ public sealed class EnemyGunman : MonoBehaviour
         burstsBeforeHold = burstsFired;
         burstsFired = Mathf.Max(burstsFired, maxBursts);
         ReleaseShooterSlot();
+        ChooseHitZone();
     }
 
     // The player missed the chance to answer: the enemy goes back into cover and carries on as before,
@@ -170,6 +220,22 @@ public sealed class EnemyGunman : MonoBehaviour
         if (!configurationValid || state != State.Held) return;
         burstsFired = burstsBeforeHold;
         state = State.Hiding;
+        zoneChosen = false;
+    }
+
+    private void ChooseHitZone()
+    {
+        if (zoneChosen) return;
+        zoneChosen = true;
+        Vector4 weights = Vector4.Max(hitZoneWeights, Vector4.zero);
+        float total = weights.x + weights.y + weights.z + weights.w;
+        float pick = UnityEngine.Random.value * Mathf.Max(0.0001f, total);
+        if ((pick -= weights.x) < 0f) hitZone = HitZone.Chest;
+        else if ((pick -= weights.y) < 0f) hitZone = HitZone.Head;
+        else if ((pick -= weights.z) < 0f) hitZone = HitZone.RightShoulder;
+        else hitZone = HitZone.LeftShoulder;
+        if (hitZone == HitZone.Head && headBone == null || hitZone == HitZone.RightShoulder && rightShoulder == null)
+            hitZone = HitZone.Chest;
     }
 
     // The death, in game time: the hit pose, then a rag doll pushed along the shot that stays lying where it
@@ -187,7 +253,8 @@ public sealed class EnemyGunman : MonoBehaviour
         deathStartRotation = transform.rotation;
         // The body may fall off a balcony or out of the crouch: nothing of it is cut away any more.
         SetFloorCut(NoFloor);
-        death.Begin(transform, shotDirection, spine.position, exposedPosition.y, lineOfFireBlockers);
+        ChooseHitZone();
+        death.Begin(transform, shotDirection, TargetPoint, hitZone, exposedPosition.y, lineOfFireBlockers);
     }
 
     // Call before activating a pooled enemy; null stands it in the open where it was placed.
@@ -272,6 +339,17 @@ public sealed class EnemyGunman : MonoBehaviour
         var bulletPool = gun.GetComponent<PrefabPool>();
         var bullet = bulletPool != null && bulletPool.Prefab != null ? bulletPool.Prefab.GetComponent<Projectile>() : null;
         bulletSpeed = bullet != null ? bullet.ZSpeed : 0f;
+        // Bones the counter-shot may hit besides the chest: the gun arm's shoulder (hand's grandparent) and the head.
+        rightShoulder = gunHand.parent != null ? gunHand.parent.parent : null;
+        foreach (var bone in spine.GetComponentsInChildren<Transform>(true))
+            if (bone.name == "head1") { headBone = bone; break; }
+        var hat = headBone != null ? headBone.Find("hat") : null;
+        hatFilter = hat != null ? hat.GetComponent<MeshFilter>() : null;
+        if (hatFilter != null)
+        {
+            firstHat = hatFilter.sharedMesh;
+            firstHatScale = hatFilter.transform.localScale;
+        }
         CollectBodyRenderers();
         CapturePoses();
         body.Capture(transform);
@@ -293,30 +371,93 @@ public sealed class EnemyGunman : MonoBehaviour
         properties = new MaterialPropertyBlock();
     }
 
-    // The prefab is posed aiming; the waiting pose turns the gun and the free arm away from it.
+    // The waiting and aiming poses, worked out once from the prefab's pose. A two-handed gun keeps the prefab's
+    // own aim and turns the gun hand away for waiting. A one-handed pistol gets both poses built here: aiming,
+    // the gun arm reaches out towards the player; waiting, the elbow is down and the pistol raised by the face,
+    // barrel up; the free arm hangs in both.
     private void CapturePoses()
     {
-        aimMuzzleOffset = Quaternion.Inverse(transform.rotation) * (muzzle.position - transform.position);
         spineRotation = spine.localRotation;
-        aimHandRotation = gunHand.localRotation;
-        aimUpperArmRotation = supportUpperArm.localRotation;
-        aimForearmRotation = supportForearm.localRotation;
+        gunForearm = gunHand.parent;
+        gunUpperArm = gunForearm != null ? gunForearm.parent : null;
 
-        Vector3 barrel = muzzle.position - gunBody.position;
-        Vector3 idleBarrel = transform.TransformDirection(idleBarrelDirection.normalized);
-        Quaternion handWorld = Quaternion.FromToRotation(barrel, idleBarrel) * gunHand.rotation;
-        idleHandRotation = Quaternion.Inverse(gunHand.parent.rotation) * handWorld;
+        PoseArm(supportUpperArm, supportForearm, supportForearm.GetChild(0),
+            transform.TransformDirection(idleSupportArmDirection.normalized),
+            transform.TransformDirection(idleSupportArmDirection.normalized),
+            out idleUpperArmRotation, out idleForearmRotation);
 
-        Vector3 hangDirection = transform.TransformDirection(idleSupportArmDirection.normalized);
-        Vector3 shoulder = supportUpperArm.position;
-        Vector3 elbow = supportForearm.position;
-        Vector3 wrist = supportForearm.GetChild(0).position;
-        Quaternion upperTurn = Quaternion.FromToRotation(elbow - shoulder, hangDirection);
-        Quaternion upperWorld = upperTurn * supportUpperArm.rotation;
-        Quaternion forearmTurn = Quaternion.FromToRotation(upperTurn * (wrist - elbow), hangDirection);
-        Quaternion forearmWorld = forearmTurn * upperTurn * supportForearm.rotation;
-        idleUpperArmRotation = Quaternion.Inverse(supportUpperArm.parent.rotation) * upperWorld;
-        idleForearmRotation = Quaternion.Inverse(upperWorld) * forearmWorld;
+        if (!PosesGunArm)
+        {
+            aimMuzzleOffset = Quaternion.Inverse(transform.rotation) * (muzzle.position - transform.position);
+            aimHandRotation = gunHand.localRotation;
+            aimUpperArmRotation = supportUpperArm.localRotation;
+            aimForearmRotation = supportForearm.localRotation;
+            Vector3 barrel = muzzle.position - gunBody.position;
+            Vector3 idleBarrel = transform.TransformDirection(idleBarrelDirection.normalized);
+            idleHandRotation = Quaternion.Inverse(gunHand.parent.rotation) *
+                (Quaternion.FromToRotation(barrel, idleBarrel) * gunHand.rotation);
+            return;
+        }
+
+        Quaternion prefabUpper = gunUpperArm.localRotation, prefabForearm = gunForearm.localRotation;
+        Quaternion prefabHand = gunHand.localRotation;
+
+        Vector3 reach = transform.TransformDirection(aimArmDirection.normalized);
+        PoseArm(gunUpperArm, gunForearm, gunHand, reach, reach, out aimGunUpperArmRotation, out aimGunForearmRotation);
+        gunUpperArm.localRotation = aimGunUpperArmRotation;
+        gunForearm.localRotation = aimGunForearmRotation;
+        aimHandRotation = HoldGun(transform.forward, Vector3.up);
+        gunHand.localRotation = aimHandRotation;
+        aimMuzzleOffset = Quaternion.Inverse(transform.rotation) * (muzzle.position - transform.position);
+
+        PoseArm(gunUpperArm, gunForearm, gunHand, transform.TransformDirection(idleGunUpperArmDirection.normalized),
+            transform.TransformDirection(idleGunForearmDirection.normalized),
+            out idleGunUpperArmRotation, out idleGunForearmRotation);
+        gunUpperArm.localRotation = idleGunUpperArmRotation;
+        gunForearm.localRotation = idleGunForearmRotation;
+        // Barrel up, the top of the slide towards the shoulder.
+        idleHandRotation = HoldGun(transform.TransformDirection(idleBarrelDirection.normalized), -transform.forward);
+
+        aimUpperArmRotation = idleUpperArmRotation;
+        aimForearmRotation = idleForearmRotation;
+        gunUpperArm.localRotation = prefabUpper;
+        gunForearm.localRotation = prefabForearm;
+        gunHand.localRotation = prefabHand;
+    }
+
+    private bool PosesGunArm => oneHanded && gunUpperArm != null;
+
+    // Some enemies wear the second hat, so the street is not a row of twins.
+    private void PickHat()
+    {
+        if (hatFilter == null || alternateHat == null) return;
+        bool second = UnityEngine.Random.value < alternateHatChance;
+        hatFilter.sharedMesh = second ? alternateHat : firstHat;
+        hatFilter.transform.localScale = firstHatScale * (second ? alternateHatScale : 1f);
+    }
+
+    // Local rotations that lay an arm's upper part and forearm along the given world directions.
+    private static void PoseArm(Transform upper, Transform forearm, Transform hand, Vector3 upperDirection,
+        Vector3 forearmDirection, out Quaternion upperLocal, out Quaternion forearmLocal)
+    {
+        Vector3 shoulder = upper.position, elbow = forearm.position, wrist = hand.position;
+        Quaternion upperTurn = Quaternion.FromToRotation(elbow - shoulder, upperDirection);
+        Quaternion upperWorld = upperTurn * upper.rotation;
+        Quaternion forearmTurn = Quaternion.FromToRotation(upperTurn * (wrist - elbow), forearmDirection);
+        Quaternion forearmWorld = forearmTurn * upperTurn * forearm.rotation;
+        upperLocal = Quaternion.Inverse(upper.parent.rotation) * upperWorld;
+        forearmLocal = Quaternion.Inverse(upperWorld) * forearmWorld;
+    }
+
+    // The gun hand's local rotation that points the barrel along a world direction with the gun's top (its local
+    // up) towards another, for the arm as it stands now.
+    private Quaternion HoldGun(Vector3 barrelDirection, Vector3 topDirection)
+    {
+        Vector3 barrelLocal = gunBody.InverseTransformDirection(muzzle.position - gunBody.position).normalized;
+        Quaternion gunWorld = Quaternion.LookRotation(barrelDirection, topDirection) *
+            Quaternion.Inverse(Quaternion.LookRotation(barrelLocal, Vector3.up));
+        Quaternion handWorld = gunWorld * Quaternion.Inverse(gunBody.localRotation);
+        return Quaternion.Inverse(gunHand.parent.rotation) * handWorld;
     }
 
     private void OnEnable()
@@ -336,11 +477,13 @@ public sealed class EnemyGunman : MonoBehaviour
         recoil = 0f;
         shotsLeft = 0;
         burstsFired = 0;
+        zoneChosen = false;
         var mainCamera = Camera.main;
         target = mainCamera != null ? mainCamera.transform : null;
         runner = target != null ? target.GetComponent<CameraMovement>() : null;
         if (!configurationValid) return;
         death.ResetState();
+        PickHat();
         ApplyFloorClip();
         transform.position = hiddenPosition;
         if (target != null) transform.rotation = FacingTarget();
@@ -447,6 +590,8 @@ public sealed class EnemyGunman : MonoBehaviour
                 break;
             case State.Holding:
                 stateTimer -= deltaTime;
+                slotTimer -= deltaTime;
+                if (slotTimer <= 0f) ReleaseShooterSlot();
                 if (stateTimer <= 0f)
                 {
                     state = State.Hiding;
@@ -482,6 +627,8 @@ public sealed class EnemyGunman : MonoBehaviour
             if (gun.Fire(spread))
             {
                 recoil = 1f;
+                // The last bullet of a burst decides how long the enemy stays out.
+                bulletFlight = FlightToEyes();
                 ShotFired?.Invoke(this);
             }
             shotsLeft--;
@@ -491,8 +638,20 @@ public sealed class EnemyGunman : MonoBehaviour
         {
             burstsFired++;
             state = State.Holding;
-            stateTimer = holdAfterShot;
+            // It stays out until its bullet has reached the player, so a close dodge finds it still standing
+            // there for the counter-shot; the next shooter may start at the usual beat all the same.
+            stateTimer = Mathf.Max(holdAfterShot, bulletFlight + flightMargin);
+            slotTimer = holdAfterShot;
+            bulletFlight = 0f;
         }
+    }
+
+    // Game seconds until a bullet leaving the muzzle now meets the running player, as ProjectileSpawner leads it.
+    private float FlightToEyes()
+    {
+        float zDistance = muzzle.position.z - target.position.z;
+        float speed = runner != null ? runner.Speed : 0f;
+        return bulletSpeed > 0f && zDistance > 0f ? zDistance / (bulletSpeed + speed) : 0f;
     }
 
     // Checked from where the muzzle will be once the enemy is out, before it shows itself.
@@ -546,8 +705,12 @@ public sealed class EnemyGunman : MonoBehaviour
     // although the player keeps running towards it meanwhile; a narrow portrait view makes this matter.
     private bool StaysInFrame(Camera view)
     {
-        float shownFor = ExposeDuration + aimDuration + holdAfterShot + ExposeDuration;
-        Vector3 cameraTravel = Vector3.forward * ((runner != null ? runner.Speed : 0f) * shownFor);
+        float speed = runner != null ? runner.Speed : 0f;
+        // It stays out until its bullet has reached the player (see FireDueShots).
+        float zAtShot = exposedPosition.z - (target.position.z + speed * (ExposeDuration + aimDuration));
+        float flight = bulletSpeed > 0f && zAtShot > 0f ? zAtShot / (bulletSpeed + speed) : 0f;
+        float shownFor = ExposeDuration + aimDuration + Mathf.Max(holdAfterShot, flight + flightMargin) + ExposeDuration;
+        Vector3 cameraTravel = Vector3.forward * (speed * shownFor);
         Vector3 across = view.transform.right * figureHalfWidth;
         Vector3 chest = exposedPosition + Vector3.up * exposedMuzzleHeight;
         Vector3 top = exposedPosition + Vector3.up * figureHeight;
@@ -622,10 +785,20 @@ public sealed class EnemyGunman : MonoBehaviour
         if (weight > 0f && target != null)
         {
             // Measured in the full aiming pose: the half-raised gun must not tip the body over.
+            if (PosesGunArm)
+            {
+                gunUpperArm.localRotation = aimGunUpperArmRotation;
+                gunForearm.localRotation = aimGunForearmRotation;
+            }
             gunHand.localRotation = aimHandRotation;
             Vector3 barrel = muzzle.position - gunBody.position;
             Vector3 toTarget = target.position - muzzle.position;
             correction = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(barrel, toTarget), weight);
+        }
+        if (PosesGunArm)
+        {
+            gunUpperArm.localRotation = Quaternion.Slerp(idleGunUpperArmRotation, aimGunUpperArmRotation, weight);
+            gunForearm.localRotation = Quaternion.Slerp(idleGunForearmRotation, aimGunForearmRotation, weight);
         }
         gunHand.localRotation = Quaternion.Slerp(idleHandRotation, aimHandRotation, weight);
         supportUpperArm.localRotation = Quaternion.Slerp(idleUpperArmRotation, aimUpperArmRotation, weight);
