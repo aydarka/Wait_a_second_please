@@ -1,0 +1,39 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4005ae911299f0c4d8a0107337877cc6, type: 3}
+  m_Name: RoadObstacles
+  m_EditorClassIdentifier: Assembly-CSharp::RoadObstacleSettings
+  model: 1
+  busShare: 0.5
+  van: {fileID: 0}
+  vanHitHalfSize: {x: 1, y: 2.68}
+  bus: {fileID: 7713242616820359467, guid: cd57e35eeb3926549b978052f4a1332d, type: 3}
+  busHitHalfSize: {x: 1.1, y: 3.8}
+  placeAhead: 100
+  emptyStart: 100
+  gapAtStart: 60
+  gapAtPeak: 25
+  peakDistance: 1000
+  gapJitter: 0.25
+  minGap: 10
+  skewedShare: 0.3
+  skewAngle: {x: 20, y: 35}
+  alongWobble: 5
+  nearEndPastMiddle: {x: -0.1, y: 0.5}
+  roadEdge: 4.95
+  clearance: 0.4
+  retryStep: 3
+  retries: 3
+  keepBehind: 8
+  bodyRadius: 0.25
+  crashDepth: 0.2
+  sparkHeight: 1.2

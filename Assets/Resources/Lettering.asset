@@ -16,3 +16,4 @@ MonoBehaviour:
   screamHeavy: {fileID: 2100000, guid: 0baea340c7962f34981ee6cd9f5bf06f, type: 2}
   protocol: {fileID: 11400000, guid: 53015d2edd653e440bbdb9dc30b351a6, type: 2}
   protocolMenuFont: {fileID: 12800000, guid: bfb498cca8418cf4b921753f2464b36a, type: 3}
+  viewShader: {fileID: 4800000, guid: d47cdccf252674242b2759c661eed747, type: 3}

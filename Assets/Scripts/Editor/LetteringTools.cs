@@ -15,6 +15,7 @@ public static class LetteringTools
     private const string FontFolder = "Assets/Fonts";
     private const string LetteringPath = "Assets/Resources/Lettering.asset";
     private const string ShaderName = "WaitASecond/Lettering";
+    private const string ViewShaderName = "WaitASecond/Lettering In View";
     private const string ScreamFont = "BigShouldersDisplay-Black";
     private const string ProtocolFont = "CourierPrime-Bold";
     private const int SamplingSize = 72;
@@ -54,6 +55,8 @@ public static class LetteringTools
         serialized.FindProperty("protocol").objectReferenceValue = protocol;
         serialized.FindProperty("protocolMenuFont").objectReferenceValue =
             AssetDatabase.LoadAssetAtPath<Font>(FontFolder + "/" + ProtocolFont + ".ttf");
+        // Referenced here so builds keep the shader the game only makes materials from at run time.
+        serialized.FindProperty("viewShader").objectReferenceValue = Shader.Find(ViewShaderName);
         serialized.ApplyModifiedPropertiesWithoutUndo();
         AssetDatabase.SaveAssets();
         Debug.Log("Lettering built: " + AssetDatabase.GetAssetPath(scream) + ", " + AssetDatabase.GetAssetPath(protocol));

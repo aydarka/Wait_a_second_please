@@ -1,6 +1,7 @@
 using System.Globalization;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 // The run's lettering on the HUD canvas. GameSession and ScoreKeeper say what happened; this says it on screen:
 // - the title at the start: "WAIT A SECOND," shouted, "please" typed under it on the right;
@@ -76,6 +77,8 @@ public sealed class GameHud : MonoBehaviour
     // The points line jumps this much bigger when an award flies in, settling back.
     private const float KickScale = 0.25f;
     private const float KickSeconds = 0.2f;
+    // The camera-drawn canvas stands this far in front of the eye; it draws over the street whatever the depth.
+    private const float ViewPlaneDistance = 1f;
     // The report types right after TOO LATE lands and is done before "tap to try again" at the restart delay.
     private const float ReportStartsAt = 0.4f;
     private const float ReportPointsPerChar = 0.03f;
@@ -100,6 +103,7 @@ public sealed class GameHud : MonoBehaviour
     private LetterMotion prompt;
     private TapHint tapHint;
     private ScorePopups popups;
+    private Canvas viewCanvas;
     private int layoutVersion = -1;
     private Vector2 layoutSize;
     private float layoutScale;
@@ -219,7 +223,7 @@ public sealed class GameHud : MonoBehaviour
         newBest = Caption("New Best", Lettering.Voice.ScreamHeavy, NewBestSize, NewBestWord, centre, TextAlignmentOptions.Center);
         newBest.Tilt = StampTilt;
         prompt = Caption("Restart Prompt", Lettering.Voice.Protocol, PromptSize, RestartWords + "_", centre, TextAlignmentOptions.Center);
-        popups = ScorePopups.Create(area, PointsLanding);
+        popups = ScorePopups.Create(area, BuildViewArea(), PointsLanding);
         tapHint = TapHint.Create(area);
 
         Layout();
@@ -266,6 +270,7 @@ public sealed class GameHud : MonoBehaviour
     {
         // The canvas scaler settles after the first frame, and the frame refits on rotation.
         if (frame.Version != layoutVersion || area.rect.size != layoutSize || area.lossyScale.x != layoutScale) Layout();
+        if (viewCanvas != null && viewCanvas.worldCamera == null) viewCanvas.worldCamera = Camera.main;
         CountUp();
         GiveWayToRing();
     }
@@ -294,12 +299,37 @@ public sealed class GameHud : MonoBehaviour
         PlaceMultiplier();
     }
 
-    // Where a flying award lands: the middle of the points line, from the safe area's centre.
+    // Where a flying award lands: the middle of the points line, in screen pixels.
     private Vector2 PointsLanding()
     {
         Vector3 middle = points.rectTransform.TransformPoint(
             new Vector3(points.GetPreferredValues(points.text).x * 0.5f, -PointsSize * 0.55f, 0f));
-        return (Vector2)area.InverseTransformPoint(middle) - area.rect.center;
+        return RectTransformUtility.WorldToScreenPoint(null, middle);
+    }
+
+    // A second canvas, drawn by the camera into the street's picture under the HUD, for lettering that enemies in
+    // front may hide (a kill's number). Scaled like the HUD, with its own safe area.
+    private RectTransform BuildViewArea()
+    {
+        var hud = GetComponentInParent<Canvas>().rootCanvas;
+        var host = new GameObject("Lettering In View", typeof(Canvas), typeof(CanvasScaler));
+        host.transform.SetParent(hud.transform.parent, false);
+        var canvas = host.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceCamera;
+        canvas.worldCamera = Camera.main;
+        canvas.planeDistance = ViewPlaneDistance;
+        var scaler = host.GetComponent<CanvasScaler>();
+        var hudScaler = hud.GetComponent<CanvasScaler>();
+        if (hudScaler != null)
+        {
+            scaler.uiScaleMode = hudScaler.uiScaleMode;
+            scaler.referenceResolution = hudScaler.referenceResolution;
+            scaler.matchWidthOrHeight = hudScaler.matchWidthOrHeight;
+        }
+        viewCanvas = canvas;
+        var frame = new GameObject("Safe Area", typeof(RectTransform), typeof(SafeAreaFrame));
+        frame.transform.SetParent(host.transform, false);
+        return (RectTransform)frame.transform;
     }
 
     // The multiplier follows the end of the points line, which grows by a digit now and then.
