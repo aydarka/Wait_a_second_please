@@ -8,7 +8,8 @@ using UnityEngine.TextCore.LowLevel;
 // - static SDF atlases with Latin letters, digits and the punctuation the HUD uses;
 // - their materials on the hatching lettering shader, inked black: outline and hard shadow, sizes in em;
 // - the Lettering asset in Resources that the game loads.
-// Running it again re-inks the materials and keeps the atlases; delete an atlas asset to rebuild it.
+// Running it again re-inks the materials and keeps the atlases, only adding characters they lack, so references
+// to them stay; delete an atlas asset to rebuild it from scratch.
 public static class LetteringTools
 {
     private const string FontFolder = "Assets/Fonts";
@@ -19,7 +20,8 @@ public static class LetteringTools
     private const int SamplingSize = 72;
     // A quarter em around every glyph: room in the distance field for the outline and the shadow.
     private const int Padding = 18;
-    private const string Extras = "·–—‘’“”…";
+    // Beyond ASCII: the score's middle dot and multiplier sign, dashes, quotes, ellipsis.
+    private const string Extras = "·×–—‘’“”…";
 
     // Ink in em of the letter: the visible outline outside it and the shadow's offset down and to the right.
     private const float ScreamOutline = 0.075f;
@@ -67,9 +69,6 @@ public static class LetteringTools
     private static TMP_FontAsset BuildFont(string fontName)
     {
         string assetPath = FontFolder + "/" + fontName + " SDF.asset";
-        var existing = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(assetPath);
-        if (existing != null) return existing;
-
         var font = AssetDatabase.LoadAssetAtPath<Font>(FontFolder + "/" + fontName + ".ttf");
         if (font == null)
         {
@@ -77,6 +76,13 @@ public static class LetteringTools
             return null;
         }
         string characters = SupportedCharacters(font);
+
+        var existing = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(assetPath);
+        if (existing != null)
+        {
+            AddMissing(existing, characters);
+            return existing;
+        }
 
         // The smallest atlas that holds every character.
         foreach (var size in new[] { new Vector2Int(1024, 1024), new Vector2Int(2048, 1024), new Vector2Int(2048, 2048) })
@@ -107,6 +113,24 @@ public static class LetteringTools
         }
         Debug.LogError("Lettering: " + fontName + " does not fit even a 2048x2048 atlas.");
         return null;
+    }
+
+    // Writes characters the atlas lacks into its free space: briefly dynamic, so TMP can render them from the TTF.
+    private static void AddMissing(TMP_FontAsset asset, string characters)
+    {
+        var missing = new StringBuilder();
+        foreach (char c in characters)
+            if (!asset.HasCharacter(c)) missing.Append(c);
+        if (missing.Length == 0) return;
+
+        asset.atlasPopulationMode = AtlasPopulationMode.Dynamic;
+        bool added = asset.TryAddCharacters(missing.ToString(), out string left);
+        asset.atlasPopulationMode = AtlasPopulationMode.Static;
+        EditorUtility.SetDirty(asset.atlasTexture);
+        EditorUtility.SetDirty(asset);
+        AssetDatabase.SaveAssets();
+        if (added) Debug.Log("Lettering: added \"" + missing + "\" to " + asset.name + ".");
+        else Debug.LogError("Lettering: " + asset.name + " has no room for \"" + left + "\"; delete it and build again.");
     }
 
     // The wanted characters the font actually has.

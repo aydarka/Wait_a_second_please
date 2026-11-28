@@ -4,8 +4,8 @@ using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-// Run state: counts distance and dodged shots, ends the run on a hit and restarts the scene.
-// The lettering (title, score, CLOSE ONE, TOO LATE) is GameHud's; this only tells it what happened.
+// Run state: counts distance, ends the run on a hit and restarts the scene. Points are ScoreKeeper's;
+// the lettering (title, score, CLOSE ONE, TOO LATE and the report) is GameHud's; this only tells it what happened.
 [DisallowMultipleComponent]
 public sealed class GameSession : MonoBehaviour
 {
@@ -41,7 +41,6 @@ public sealed class GameSession : MonoBehaviour
 
     private float startZ;
     private float endTime;
-    private int dodged;
     private bool isOver;
     private bool restartPromptShown;
     private GameHud hud;
@@ -56,13 +55,11 @@ public sealed class GameSession : MonoBehaviour
         if (instance != null && !instance.isOver) instance.EndRun(shooter);
     }
 
-    // Counts a dodged shot. A close one (the bullet decides) stamps CLOSE ONE and returns true,
+    // A dodged shot. A close one (the bullet decides) stamps CLOSE ONE and returns true,
     // so the player fires back at the shooter.
     public static bool ReportDodge(bool close)
     {
-        if (instance == null || instance.isOver) return false;
-        instance.dodged++;
-        if (!close) return false;
+        if (instance == null || instance.isOver || !close) return false;
         instance.hud.CloseOne();
         return true;
     }
@@ -97,7 +94,7 @@ public sealed class GameSession : MonoBehaviour
     {
         float now = Time.unscaledTime;
         float distance = player != null ? Mathf.Max(0f, player.position.z - startZ) : 0f;
-        hud.SetScore(distance, dodged);
+        hud.SetScore(distance);
         if (!isOver) return;
 
         float age = now - endTime;

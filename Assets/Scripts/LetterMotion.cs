@@ -32,6 +32,7 @@ public sealed class LetterMotion : MonoBehaviour
     private string typed;
     private float typePerChar;
     private float caretPeriod;
+    private bool keepCaret = true;
     private int typedShown = -1;
     private bool caretShown;
     private float leaveAt = float.PositiveInfinity;
@@ -70,13 +71,15 @@ public sealed class LetterMotion : MonoBehaviour
     public void Show(string content, float delay = 0f) => Begin(content, Entrance.None, delay);
 
     // Types the content letter by letter; the caret appears with the first letter and blinks until the caption
-    // leaves. The hidden letters and the caret keep their places, so the line never shifts while it is typed.
-    public void Type(string content, float delay, float secondsPerChar, float caretBlinkPeriod)
+    // leaves, or only while typing when the line is one of several and the typewriter moves on. The hidden
+    // letters and the caret keep their places, so the line never shifts while it is typed.
+    public void Type(string content, float delay, float secondsPerChar, float caretBlinkPeriod, bool caretStays = true)
     {
         Begin(null, Entrance.None, delay);
         typed = content;
         typePerChar = Mathf.Max(0.001f, secondsPerChar);
         caretPeriod = Mathf.Max(0.02f, caretBlinkPeriod);
+        keepCaret = caretStays;
         typedShown = -1;
         RenderTyped(0, false);
     }
@@ -138,7 +141,8 @@ public sealed class LetterMotion : MonoBehaviour
         if (typed != null)
         {
             int count = Mathf.Min(typed.Length, Mathf.FloorToInt(age / typePerChar) + 1);
-            bool caret = Mathf.Repeat(age - typePerChar, caretPeriod) < caretPeriod * 0.5f;
+            bool caret = Mathf.Repeat(age - typePerChar, caretPeriod) < caretPeriod * 0.5f
+                && (keepCaret || age < typed.Length * typePerChar);
             RenderTyped(count, caret);
         }
 
