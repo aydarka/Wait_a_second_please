@@ -4,7 +4,7 @@ using UnityEngine;
 // The player's pistol, seen at the lower right only around a counter-shot. On a close dodge it is drawn up
 // from below the frame on real time, quick but visible even while time stands almost still; it kicks when
 // the shot leaves and drops back out of frame once every shot it fired has landed. A tap while it is still coming
-// up jerks it without a flash, like a dry trigger pull.
+// up jerks it without a flash, like a dry trigger pull, with a small yellow spark at the back of the slide.
 // There is no hand, so the gun is placed by the top of its grip, kept just below the bottom edge of the
 // screen: the grip stays out of frame and only the slide and barrel come into view, as if held from below.
 [DisallowMultipleComponent]
@@ -40,6 +40,10 @@ public sealed class PlayerGun : MonoBehaviour
     private float dryFireAngle = 5f;
     [SerializeField, Min(0.01f), Tooltip("Real-time seconds the dry-fire jerk takes to settle.")]
     private float dryFireSeconds = 0.12f;
+    [SerializeField, Tooltip("Where the dry-fire spark strikes, in the gun's own space: the back of the slide, where a hammer sits.")]
+    private Vector3 drySparkPoint = new Vector3(0f, 0.014f, -0.12f);
+    [SerializeField, Range(0f, 0.5f), Tooltip("Lowest the spark may sit on screen (0 is the bottom edge): the back of the slide is at the edge or under it while the gun comes up, and the spark must be seen.")]
+    private float drySparkMinScreenHeight = 0.05f;
 
     private static PlayerGun instance;
 
@@ -53,6 +57,9 @@ public sealed class PlayerGun : MonoBehaviour
     private bool hasAim;
 
     public bool IsUp => raised >= 1f;
+    // Where the last dry-fire spark struck, world space at that moment: the score's "−N" flies out of it. Set
+    // before CounterShot.DryTap is raised, so read it in that handler.
+    public static Vector3 DrySparkPoint { get; private set; }
     // The gun's meshes, so the shoot-back moment can lift them out of the dark.
     public Renderer[] Parts => parts;
     public Vector3 MuzzlePosition => muzzle != null ? muzzle.position : transform.position;
@@ -89,10 +96,46 @@ public sealed class PlayerGun : MonoBehaviour
     public void Kick() => kickStart = Time.unscaledTime;
 
     // A tap while the gun is still coming up: a short jerk with no flash, like a trigger pulled on an empty
-    // chamber. Nothing while the gun is out of view.
+    // chamber, and a small yellow spark at the back of the slide, kept on screen. Nothing while the gun is out
+    // of view.
     public static void DryFire()
     {
-        if (instance != null && instance.raised > 0f) instance.dryFireStart = Time.unscaledTime;
+        var view = Camera.main;
+        if (instance == null || instance.raised <= 0f || view == null) return;
+        instance.dryFireStart = Time.unscaledTime;
+        DrySparkPoint = instance.DrySparkOnScreen(view);
+        ShotEffects.DrySpark(view, DrySparkPoint);
+    }
+
+    // The back of the slide, or, while it is still under the bottom edge, the first point along the slide towards
+    // the muzzle that is high enough on screen, so the spark stays on the gun and in view.
+    private Vector3 DrySparkOnScreen(Camera view)
+    {
+        float lowest = drySparkMinScreenHeight;
+        Vector3 back = transform.TransformPoint(drySparkPoint);
+        Vector3 front = MuzzlePosition;
+        float backHeight = view.WorldToViewportPoint(back).y;
+        float frontHeight = view.WorldToViewportPoint(front).y;
+        Vector3 point = back;
+        if (backHeight < lowest && frontHeight > backHeight)
+        {
+            // Screen height is not linear along the slide in perspective, so a few halvings find the point.
+            float from = 0f, to = 1f;
+            if (frontHeight >= lowest)
+            {
+                for (int i = 0; i < 12; i++)
+                {
+                    float middle = (from + to) * 0.5f;
+                    if (view.WorldToViewportPoint(Vector3.Lerp(back, front, middle)).y < lowest) from = middle;
+                    else to = middle;
+                }
+            }
+            point = Vector3.Lerp(back, front, to);
+        }
+        Vector3 spark = view.WorldToViewportPoint(point);
+        spark.x = Mathf.Clamp(spark.x, 0.03f, 0.97f);
+        spark.y = Mathf.Max(spark.y, lowest);
+        return view.ViewportToWorldPoint(spark);
     }
 
     private void Awake()

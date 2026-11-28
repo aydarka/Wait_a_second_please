@@ -39,6 +39,16 @@ public sealed class ShotEffects : MonoBehaviour
     private const float FocusFadeSeconds = 0.15f;
     // Drawn after the street, before bullets, rings and tells (3060, 3210), so the danger stays in view.
     private const int FocusDimQueue = 3050;
+    // A dry pull of the player's trigger (an early tap): a small yellow star and a few streaks thrown up from the
+    // back of the slide, sized in pixels at a 1080-pixel-high screen and played out on real time.
+    private const float DrySparkSeconds = 0.14f;
+    private const float DrySparkStarPixels = 20f;
+    private const float DrySparkReachPixels = 50f;
+    private const float DrySparkStreakPixels = 18f;
+    private const float DrySparkStreakHalfPixels = 2.5f;
+    private const int DrySparkStreaks = 4;
+    // Pulled this far towards the eyes so the gun does not cut it, metres, but never past the camera's near plane.
+    private const float DrySparkTowardCamera = 0.06f;
 
     private static readonly int ShotTimeId = Shader.PropertyToID("_ShotTime");
     private static readonly Vector2[] Corners =
@@ -77,6 +87,16 @@ public sealed class ShotEffects : MonoBehaviour
             (Time.unscaledTime - BornReal) / SparkMinRealSeconds);
     }
 
+    // A dry-fire spark at the player's gun, kept in the camera's space: the gun rides the camera, not the street.
+    private struct DrySparkBurst
+    {
+        public Vector3 Position;   // the camera's space
+        public float Born;         // real time
+        public int Seed;
+
+        public float Progress => (Time.unscaledTime - Born) / DrySparkSeconds;
+    }
+
     // One counter-shot waiting for the player's tap: its enemy, and the yellow ring closing on the enemy.
     private sealed class Focus
     {
@@ -113,6 +133,7 @@ public sealed class ShotEffects : MonoBehaviour
     private readonly List<AimGlint> glints = new List<AimGlint>();
     private readonly List<Flash> flashes = new List<Flash>();
     private readonly List<SparkBurst> sparks = new List<SparkBurst>();
+    private readonly List<DrySparkBurst> drySparks = new List<DrySparkBurst>();
     private readonly Dictionary<object, Focus> focuses = new Dictionary<object, Focus>();
     private readonly Dictionary<Renderer, Material[]> whitened = new Dictionary<Renderer, Material[]>();
     private readonly HashSet<Renderer> wantWhite = new HashSet<Renderer>();
@@ -198,6 +219,19 @@ public sealed class ShotEffects : MonoBehaviour
         {
             Position = view.transform.InverseTransformPoint(position), Anchor = view.transform, Radius = radius,
             Born = Time.unscaledTime, Duration = realSeconds, RealTime = true, Seed = Random.Range(0, int.MaxValue)
+        });
+    }
+
+    // The spark of a dry trigger pull at the player's gun (an early tap): it rides the camera, as the gun does,
+    // and plays out on real time.
+    public static void DrySpark(Camera view, Vector3 position)
+    {
+        var effects = Current;
+        if (effects == null || view == null) return;
+        effects.drySparks.Add(new DrySparkBurst
+        {
+            Position = view.transform.InverseTransformPoint(position), Born = Time.unscaledTime,
+            Seed = Random.Range(0, int.MaxValue)
         });
     }
 
@@ -349,6 +383,7 @@ public sealed class ShotEffects : MonoBehaviour
         glints.Clear();
         flashes.Clear();
         sparks.Clear();
+        drySparks.Clear();
         ClearFocus();
 
         var gunman = shooter.GetComponent<EnemyGunman>();
@@ -520,6 +555,11 @@ public sealed class ShotEffects : MonoBehaviour
             if (sparks[i].Progress >= 1f)
                 sparks.RemoveAt(i);
         }
+        for (int i = drySparks.Count - 1; i >= 0; i--)
+        {
+            if (drySparks[i].Progress >= 1f)
+                drySparks.RemoveAt(i);
+        }
 
         inkVertices.Clear();
         inkColors.Clear();
@@ -536,6 +576,7 @@ public sealed class ShotEffects : MonoBehaviour
             }
             foreach (var flash in flashes) DrawFlash(view.transform, flash, pixelAtOneMetre);
             foreach (var burst in sparks) DrawSparks(view.transform, burst, pixelAtOneMetre);
+            foreach (var burst in drySparks) DrawDrySpark(view, burst, pixelAtOneMetre);
             foreach (var entry in focuses.Values)
             {
                 if (entry.HasRing && entry.Enemy != null)
@@ -683,6 +724,55 @@ public sealed class ShotEffects : MonoBehaviour
             if (length < 1e-4f || halfWidth < 1e-5f) continue;
             AddStreak(view, tail, position, halfWidth + 1.5f * pixel * size, black);
             AddStreak(view, tail, position, halfWidth, yellow);
+        }
+    }
+
+    // A dry pull: a small jagged star that shrinks away and a few short streaks thrown up and out, no fading.
+    private void DrawDrySpark(Camera view, DrySparkBurst burst, float pixelAtOneMetre)
+    {
+        float progress = Mathf.Clamp01(burst.Progress);
+        Transform eyes = view.transform;
+        // Pulled along the line of sight, so it stays where it was on screen; never past the near plane.
+        Vector3 at = eyes.TransformPoint(burst.Position);
+        Vector3 toEyes = eyes.position - at;
+        float distance = toEyes.magnitude;
+        float depth = Vector3.Dot(at - eyes.position, eyes.forward);
+        if (distance < 1e-4f || depth <= 0f) return;
+        float pull = Mathf.Clamp((depth - view.nearClipPlane - 0.01f) * distance / depth, 0f, DrySparkTowardCamera);
+        Vector3 centre = at + toEyes / distance * pull;
+        float pixel = pixelAtOneMetre * Mathf.Max(0.01f, depth * (1f - pull / distance));
+        var random = new System.Random(burst.Seed);
+
+        float outer = DrySparkStarPixels * pixel * (1f - progress);
+        if (outer > pixel)
+        {
+            starPoints.Clear();
+            const int points = 8;
+            float step = 2f * Mathf.PI / points;
+            for (int i = 0; i < points; i++)
+            {
+                float angle = i * step + ((float)random.NextDouble() - 0.5f) * step * 0.6f;
+                float radius = outer * (i % 2 == 0 ? 0.75f + 0.45f * (float)random.NextDouble() : 0.3f);
+                starPoints.Add(new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * radius);
+            }
+            AddStar(centre, eyes.right, eyes.up, 2f * pixel, black);
+            AddStar(centre, eyes.right, eyes.up, 0f, yellow);
+        }
+
+        // Thrown out fast and slowing, upwards and to the sides, each streak shrinking to nothing at the end.
+        float reach = DrySparkReachPixels * pixel * (1f - (1f - progress) * (1f - progress));
+        float size = 1f - progress;
+        float halfWidth = DrySparkStreakHalfPixels * pixel * size;
+        for (int i = 0; i < DrySparkStreaks; i++)
+        {
+            float angle = Mathf.Lerp(25f, 155f, (i + 0.5f) / DrySparkStreaks) + ((float)random.NextDouble() - 0.5f) * 30f;
+            float spread = Mathf.Lerp(0.7f, 1f, (float)random.NextDouble());
+            Vector3 direction = eyes.right * Mathf.Cos(angle * Mathf.Deg2Rad) + eyes.up * Mathf.Sin(angle * Mathf.Deg2Rad);
+            Vector3 head = centre + direction * reach * spread;
+            Vector3 tail = head - direction * DrySparkStreakPixels * pixel * size;
+            if (halfWidth < 1e-5f || size <= 0f) continue;
+            AddStreak(eyes, tail, head, halfWidth + 1.5f * pixel * size, black);
+            AddStreak(eyes, tail, head, halfWidth, yellow);
         }
     }
 
