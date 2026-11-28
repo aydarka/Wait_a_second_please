@@ -9,7 +9,7 @@ using UnityEngine;
 // - CLOSE ONE stamped in yellow after a close dodge, in the upper band, clear of the horizon where enemies stand;
 // - the death screen: TOO LATE slammed in with the red, then a typed report (points, "412 m · 7 close · 5 down",
 //   the best before this run or a stamped NEW BEST), then "tap to try again";
-// - the TAP hint for the counter-shot (TapHint).
+// - the TAP hint for the counter-shot (TapHint) and the points earned, shown in the world (ScorePopups).
 // Everything stays inside the screen's safe area and moves in real time. Sizes are CanvasScaler units
 // (1920 x 1080 reference); places are shares of the screen, as in the lettering moodboard.
 [DisallowMultipleComponent]
@@ -95,6 +95,7 @@ public sealed class GameHud : MonoBehaviour
     private LetterMotion newBest;
     private LetterMotion prompt;
     private TapHint tapHint;
+    private ScorePopups popups;
     private int layoutVersion = -1;
     private Vector2 layoutSize;
     private float layoutScale;
@@ -138,6 +139,7 @@ public sealed class GameHud : MonoBehaviour
         please.Cut();
         close.Cut();
         tapHint.Hide();
+        popups.CutAll();
         holeCentre = hole;
 
         string pointsLine = Points(ScoreKeeper.Score);
@@ -212,6 +214,7 @@ public sealed class GameHud : MonoBehaviour
         newBest = Caption("New Best", Lettering.Voice.ScreamHeavy, NewBestSize, NewBestWord, centre, TextAlignmentOptions.Center);
         newBest.Tilt = StampTilt;
         prompt = Caption("Restart Prompt", Lettering.Voice.Protocol, PromptSize, RestartWords + "_", centre, TextAlignmentOptions.Center);
+        popups = ScorePopups.Create(area);
         tapHint = TapHint.Create(area);
 
         Layout();

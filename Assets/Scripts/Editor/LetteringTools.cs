@@ -20,8 +20,8 @@ public static class LetteringTools
     private const int SamplingSize = 72;
     // A quarter em around every glyph: room in the distance field for the outline and the shadow.
     private const int Padding = 18;
-    // Beyond ASCII: the score's middle dot and multiplier sign, dashes, quotes, ellipsis.
-    private const string Extras = "·×–—‘’“”…";
+    // Beyond ASCII: the score's middle dot, multiplier and minus signs, dashes, quotes, ellipsis.
+    private const string Extras = "·×−–—‘’“”…";
 
     // Ink in em of the letter: the visible outline outside it and the shadow's offset down and to the right.
     private const float ScreamOutline = 0.075f;
