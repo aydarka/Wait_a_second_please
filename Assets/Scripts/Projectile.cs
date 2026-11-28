@@ -22,6 +22,37 @@ public class Projectile : MonoBehaviour
 
     [SerializeField] private AirRingTrail rings = new AirRingTrail();
 
+    [Header("Hint colour")]
+    [SerializeField, Tooltip("Tones of a bullet that would hit if the player stopped now. A close one keeps the material's own yellow.")]
+    private BulletTones hitTones = new BulletTones(new Color(1f, 0.71f, 0.42f), new Color(0.97f, 0.46f, 0.08f), new Color(0.64f, 0.23f, 0.03f));
+    [SerializeField, Tooltip("Tones of a bullet that would pass farther than Close Distance: a plain miss.")]
+    private BulletTones missTones = new BulletTones(Color.white, new Color(0.9f, 0.9f, 0.87f), new Color(0.62f, 0.62f, 0.6f));
+    [SerializeField, Min(0f), Tooltip("Real-time seconds for the colour to go most of the way (63%) to a new hint, so a trembling hand on a border shows an in-between colour instead of a flicker.")]
+    private float hintBlendSeconds = 0.1f;
+
+    // The three flat tones of the ShotSolid shader: lit, mid and shade.
+    [Serializable]
+    private struct BulletTones
+    {
+        public Color lit;
+        public Color mid;
+        public Color shade;
+
+        public BulletTones(Color lit, Color mid, Color shade)
+        {
+            this.lit = lit;
+            this.mid = mid;
+            this.shade = shade;
+        }
+
+        public static BulletTones Lerp(BulletTones from, BulletTones to, float t) => new BulletTones(
+            Color.Lerp(from.lit, to.lit, t), Color.Lerp(from.mid, to.mid, t), Color.Lerp(from.shade, to.shade, t));
+    }
+
+    private static readonly int LitToneId = Shader.PropertyToID("_LightColor");
+    private static readonly int MidToneId = Shader.PropertyToID("_BaseColor");
+    private static readonly int ShadeToneId = Shader.PropertyToID("_ShadeColor");
+
     // Bullets in flight that have not yet reached the player.
     private static readonly HashSet<Projectile> approaching = new HashSet<Projectile>();
 
@@ -42,6 +73,12 @@ public class Projectile : MonoBehaviour
     // Where along its path the bullet strikes cover, metres from the muzzle; infinity when the way is clear.
     private float coverDistance = float.PositiveInfinity;
     private Vector3 coverNormal;
+    private Renderer[] parts;
+    private MaterialPropertyBlock hintBlock;
+    // The material's own yellow, for a close one.
+    private BulletTones closeTones;
+    private BulletTones shownTones;
+    private BulletTones targetTones;
 
     private const string DefaultBlockerLayer = "StreetCover";
 
@@ -123,6 +160,10 @@ public class Projectile : MonoBehaviour
             coverNormal = hit.normal;
         }
         approaching.Add(this);
+        // It leaves the muzzle in its own colour at once (aimed at the eyes, a hit), not fading in from its last
+        // flight; a path that never meets the player is white.
+        targetTones = missTones;
+        UpdateHint(view, true);
     }
 
     private void Update()
@@ -155,6 +196,7 @@ public class Projectile : MonoBehaviour
         if (player != null)
         {
             eyesSeen = player.transform.position;
+            UpdateHint(player, false);
             if (!passedPlayer && transform.position.z <= eyesSeen.z)
             {
                 passedPlayer = true;
@@ -213,6 +255,46 @@ public class Projectile : MonoBehaviour
         ShotEffects.CoverSparks(point, coverNormal, velocity);
         HitCover?.Invoke(this, point);
         Finish();
+    }
+
+    // The colour says how the bullet meets the player if he stops now, by the same sums as the real crossing:
+    // orange hits, yellow is a close one, white misses. It settles on real time, as slow motion all but stops
+    // game time, and keeps its last hint once the bullet has passed the eyes.
+    private void UpdateHint(Camera view, bool snap)
+    {
+        if (!EnsureHintParts()) return;
+        if (!passedPlayer && view != null)
+        {
+            if (!Meet(view, out float seconds, out _, out float missDistance, out bool inFrame))
+                targetTones = missTones;
+            // At the crossing itself the sums run out; the hint judged a moment before stands.
+            else if (seconds >= 0f)
+                targetTones = missDistance <= hitRadius && inFrame ? hitTones
+                    : missDistance <= closeDistance ? closeTones
+                    : missTones;
+        }
+        float blend = snap || hintBlendSeconds <= 0f ? 1f : 1f - Mathf.Exp(-Time.unscaledDeltaTime / hintBlendSeconds);
+        shownTones = BulletTones.Lerp(shownTones, targetTones, blend);
+        hintBlock.SetColor(LitToneId, shownTones.lit);
+        hintBlock.SetColor(MidToneId, shownTones.mid);
+        hintBlock.SetColor(ShadeToneId, shownTones.shade);
+        foreach (var part in parts)
+            if (part != null) part.SetPropertyBlock(hintBlock);
+    }
+
+    // Launch can come before Awake, so the meshes and the material's own yellow are found on first use.
+    private bool EnsureHintParts()
+    {
+        if (parts != null) return parts.Length > 0;
+        parts = GetComponentsInChildren<Renderer>(true);
+        hintBlock = new MaterialPropertyBlock();
+        closeTones = new BulletTones(new Color(0.98f, 0.89f, 0.54f), new Color(0.95f, 0.76f, 0.11f), new Color(0.69f, 0.49f, 0.06f));
+        var material = parts.Length > 0 ? parts[0].sharedMaterial : null;
+        if (material != null && material.HasProperty(LitToneId) && material.HasProperty(MidToneId) && material.HasProperty(ShadeToneId))
+            closeTones = new BulletTones(material.GetColor(LitToneId), material.GetColor(MidToneId), material.GetColor(ShadeToneId));
+        shownTones = closeTones;
+        targetTones = closeTones;
+        return parts.Length > 0;
     }
 
     // A dodge: the fly-by hook, then the count; true for a close one the player answers.
