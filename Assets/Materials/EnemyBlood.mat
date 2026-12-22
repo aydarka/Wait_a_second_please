@@ -28,6 +28,7 @@ Material:
     - _FloorHeight: -100000
     - _RimDepthBias: 0.2
     - _RimWidth: 0
+    - _StencilRef: 0
     m_Colors:
     - _BaseColor: {r: 0.89, g: 0.09, b: 0.04, a: 1}
     - _RimColor: {r: 0.89, g: 0.09, b: 0.04, a: 1}

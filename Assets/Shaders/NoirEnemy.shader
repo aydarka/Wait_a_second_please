@@ -15,6 +15,10 @@ Shader "WaitASecond/NoirEnemy"
         _RimFade ("Rim Fade (hidden beyond, full within, m)", Vector) = (50, 35, 0, 0)
         // Set per enemy by EnemyGunman: a crouching enemy sinks below its spot and everything under the floor is cut away.
         _FloorHeight ("Cut Below (world height)", Float) = -100000
+        // Stencil bit 64 marks the pixels where an enemy is really seen (body and rim, after the depth test), so the
+        // red kill number can draw behind enemies and over everything else. Blood sets 0: it clears the bit where a
+        // drop covers an enemy, so the number lies over blood whatever the drawing order.
+        [IntRange] _StencilRef ("Stencil Mark (64 enemy, 0 clears)", Range(0, 255)) = 64
     }
 
     SubShader
@@ -54,6 +58,7 @@ Shader "WaitASecond/NoirEnemy"
         {
             Name "Body"
             Tags { "LightMode" = "UniversalForward" }
+            Stencil { Ref [_StencilRef] WriteMask 64 Comp Always Pass Replace ZFail Keep }
 
             HLSLPROGRAM
             #pragma vertex ClippedVert
@@ -72,6 +77,9 @@ Shader "WaitASecond/NoirEnemy"
         {
             Name "Rim"
             Tags { "LightMode" = "SRPDefaultUnlit" }
+            // The white edge is part of the enemy too: without the mark the number would lie over the rim but
+            // under the black body.
+            Stencil { Ref [_StencilRef] WriteMask 64 Comp Always Pass Replace ZFail Keep }
 
             HLSLPROGRAM
             #pragma vertex Vert
