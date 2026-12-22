@@ -703,6 +703,7 @@ public sealed class EnemyGunman : MonoBehaviour
 
     // The whole figure must be on screen when it steps out and still be there when it is back in cover,
     // although the player keeps running towards it meanwhile; a narrow portrait view makes this matter.
+    // Judged by the run view (see InFrame), so a player looking about with the mouse does not switch enemies off.
     private bool StaysInFrame(Camera view)
     {
         float speed = runner != null ? runner.Speed : 0f;
@@ -711,7 +712,7 @@ public sealed class EnemyGunman : MonoBehaviour
         float flight = bulletSpeed > 0f && zAtShot > 0f ? zAtShot / (bulletSpeed + speed) : 0f;
         float shownFor = ExposeDuration + aimDuration + Mathf.Max(holdAfterShot, flight + flightMargin) + ExposeDuration;
         Vector3 cameraTravel = Vector3.forward * (speed * shownFor);
-        Vector3 across = view.transform.right * figureHalfWidth;
+        Vector3 across = PlayerLook.RunRotation * Vector3.right * figureHalfWidth;
         Vector3 chest = exposedPosition + Vector3.up * exposedMuzzleHeight;
         Vector3 top = exposedPosition + Vector3.up * figureHeight;
         // Moving the figure back by the camera's travel is the same as moving the camera forward.
@@ -731,12 +732,18 @@ public sealed class EnemyGunman : MonoBehaviour
         return view == null || InFrame(view, muzzle.position, 0f);
     }
 
+    // Whether a point is in the run view: the camera's place, field of view and frame, but turned as the run turns
+    // it (PlayerLook.RunRotation), without the look the player adds with the mouse on a computer. Fairness stays as
+    // it is for a player looking straight down the street, and enemies keep shooting whichever way he looks; a
+    // bullet from outside the view is the counter-shot's to signal. On a phone the run view is the camera itself.
     private static bool InFrame(Camera view, Vector3 point, float margin)
     {
-        Vector3 viewport = view.WorldToViewportPoint(point);
-        return viewport.z > 0f &&
-            viewport.x >= margin && viewport.x <= 1f - margin &&
-            viewport.y >= margin && viewport.y <= 1f - margin;
+        Vector3 local = Quaternion.Inverse(PlayerLook.RunRotation) * (point - view.transform.position);
+        if (local.z <= 0f) return false;
+        // View space looks down -z; MultiplyPoint divides by w and gives -1..1 across the frame.
+        Vector3 clip = view.projectionMatrix.MultiplyPoint(new Vector3(local.x, local.y, -local.z));
+        float x = clip.x * 0.5f + 0.5f, y = clip.y * 0.5f + 0.5f;
+        return x >= margin && x <= 1f - margin && y >= margin && y <= 1f - margin;
     }
 
     private bool LineOfFireClear(Vector3 from, Vector3 to)
