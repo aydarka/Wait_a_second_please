@@ -5,10 +5,15 @@ using UnityEngine.InputSystem;
 // Roll (sideways) is measured from the horizon, so holding the phone level always reads as straight, whatever its pose
 // at the start. Pitch (towards or away) has no natural zero, people hold phones at very different angles, so it is
 // measured from the pose at the start of the run, and that neutral slowly follows the grip while nothing threatens.
-// Without a gravity sensor (Editor, desktop) the mouse position stands in for the tilt.
+// Without a gravity sensor (a computer, the Editor without Unity Remote) UsesMouse is true. By default the keys dodge
+// there (PlayerTiltDodge), the tilt stays level and so never speeds time up. With Mouse Dodge on, the captured mouse
+// moves a virtual tilt like a paddle, held at the angles of the full dodge, so the angles and the rate behave like a
+// sensor's; while the look is held (PlayerLook) the mouse turns the view instead and the virtual tilt stays put.
 public static class TiltInput
 {
-    private const float MouseTiltRange = 30f;
+    // Mouse counts in a centimetre of travel: a common 800-DPI mouse. The travels set in the inspector assume it.
+    public const float MouseCountsPerCm = 800f / 2.54f;
+
     private const float AccelerometerSmoothing = 12f;
     private const float RateSmoothing = 20f;
     // Real-time seconds to wait after the screen turns before taking a new neutral pose.
@@ -31,6 +36,12 @@ public static class TiltInput
     private static float rollSpeed;
     private static int screenShape;
     private static float settleUntil;
+    private static bool usesMouse;
+    private static Vector2 mouseDelta;
+    private static Vector2 mouseTilt;
+    private static bool mouseDodge;
+    private static Vector2 mouseTiltLimit = new Vector2(25f, 20f);
+    private static float mouseDegreesPerCount = 50f / (10f * MouseCountsPerCm);
 
     // x: roll from the horizon, positive when the right edge goes down.
     // y: pitch, positive when the top edge comes towards the player, from the pose at the start of the run (or Recalibrate).
@@ -51,12 +62,35 @@ public static class TiltInput
         get { Sample(); return rollSpeed; }
     }
 
-    // Takes the current pitch as the new neutral on the next sample. Roll needs no calibration.
+    // No tilt sensor this frame: the mouse leads the player, and the cursor is captured during play (ControlsPanel).
+    public static bool UsesMouse
+    {
+        get { Sample(); return usesMouse; }
+    }
+
+    // Mouse counts moved this frame while the cursor is captured; zero otherwise. For the body and for PlayerLook.
+    public static Vector2 MouseDelta
+    {
+        get { Sample(); return mouseDelta; }
+    }
+
+    // Takes the current pitch as the new neutral on the next sample, and puts the mouse back in the middle.
+    // Roll needs no calibration.
     public static void Recalibrate()
     {
         hasNeutral = false;
         hasPreviousDirection = false;
+        mouseTilt = Vector2.zero;
         sampledFrame = -1;
+    }
+
+    // From PlayerTiltDodge: whether the mouse dodges at all, the angles of the full dodge, where the mouse stops,
+    // and the mouse travel that covers it.
+    public static void ConfigureMouse(bool dodge, float fullRoll, float fullPitch, float degreesPerCount)
+    {
+        mouseDodge = dodge;
+        mouseTiltLimit = new Vector2(Mathf.Max(0.01f, fullRoll), Mathf.Max(0.01f, fullPitch));
+        mouseDegreesPerCount = Mathf.Max(0f, degreesPerCount);
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -70,6 +104,8 @@ public static class TiltInput
         angles = Vector2.zero;
         screenShape = 0;
         settleUntil = 0f;
+        usesMouse = false;
+        mouseDelta = Vector2.zero;
         Recalibrate();
     }
 
@@ -92,8 +128,12 @@ public static class TiltInput
 
         // The sensor keeps being read while the screen settles, so its smoothing has caught up by the time a neutral is taken.
         bool fromSensor = TryReadGravity(deltaTime, out var gravity);
-        Vector3 direction = gravity.normalized;
-        bool hasInput = Time.unscaledTime >= settleUntil && (fromSensor || TryReadMouse(out direction));
+        usesMouse = !fromSensor && Mouse.current != null;
+        mouseDelta = usesMouse && Application.isFocused && Cursor.lockState == CursorLockMode.Locked
+            ? Mouse.current.delta.ReadValue()
+            : Vector2.zero;
+        Vector3 direction = fromSensor ? gravity.normalized : MouseDirection();
+        bool hasInput = Time.unscaledTime >= settleUntil && (fromSensor || usesMouse);
         if (!hasInput)
         {
             // No usable input: hold the current pose, which reads as standing still.
@@ -188,22 +228,23 @@ public static class TiltInput
         return value;
     }
 
-    private static bool TryReadMouse(out Vector3 direction)
+    // With Mouse Dodge the mouse moves a virtual tilt like a paddle: right tilts right, forward raises (with DUCK / RISE on).
+    // It stops at the full dodge, so turning back always moves the body at once. It turns into a virtual gravity vector,
+    // so both the angles and the rate behave like a sensor's. While the look is held the mouse turns the view and the
+    // tilt waits. Without Mouse Dodge the tilt stays level: the keys dodge, and the mouse only turns the view.
+    private static Vector3 MouseDirection()
     {
-        direction = Vector3.down;
-        if (Mouse.current == null || !Application.isFocused) return false;
-        Vector2 position = Mouse.current.position.ReadValue();
-        // Outside the game view the cursor belongs to other windows and must not jerk the player around;
-        // (0, 0) is also what the mouse reports before the cursor has ever entered the view.
-        if (position.x <= 0f || position.y <= 0f || position.x >= Screen.width || position.y >= Screen.height) return false;
-        // Reaching for the controls menu must not tilt the player.
-        if (ControlsPanel.Covers(position)) return false;
-
-        // Map the cursor to a virtual gravity vector so both the angles and the rate behave like a sensor.
-        float roll = (position.x / Mathf.Max(1f, Screen.width) * 2f - 1f) * MouseTiltRange;
-        float pitch = (position.y / Mathf.Max(1f, Screen.height) * 2f - 1f) * MouseTiltRange;
-        direction = Quaternion.Euler(pitch, 0f, roll) * Vector3.down;
-        return true;
+        if (!mouseDodge)
+        {
+            mouseTilt = Vector2.zero;
+        }
+        else if (!PlayerLook.IsHeld)
+        {
+            mouseTilt += mouseDelta * mouseDegreesPerCount;
+            mouseTilt.x = Mathf.Clamp(mouseTilt.x, -mouseTiltLimit.x, mouseTiltLimit.x);
+            mouseTilt.y = ControlOptions.VerticalDodge ? Mathf.Clamp(mouseTilt.y, -mouseTiltLimit.y, mouseTiltLimit.y) : 0f;
+        }
+        return Quaternion.Euler(mouseTilt.y, 0f, mouseTilt.x) * Vector3.down;
     }
 
     private static Vector2 ToAngles(Vector3 direction)

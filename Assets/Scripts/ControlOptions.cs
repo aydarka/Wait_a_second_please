@@ -52,10 +52,11 @@ public static class ControlOptions
         }
     }
 
-    // Portrait instead of landscape. A device turns its screen; the Editor flips the Game View resolution.
+    // Portrait instead of landscape. A phone turns its screen. Portrait is a phone choice: a computer, and the Editor
+    // where the PC version is played, stay landscape whatever is saved (the Editor flips the Game View to landscape).
     public static bool Portrait
     {
-        get { Load(); return portrait; }
+        get { Load(); return portrait && Application.isMobilePlatform; }
         set
         {
             Load();
@@ -65,6 +66,12 @@ public static class ControlOptions
             PlayerPrefs.Save();
             ApplyOrientation();
         }
+    }
+
+    // The saved phone choice, which the menu flips; Portrait is what applies here.
+    public static bool PortraitChoice
+    {
+        get { Load(); return portrait; }
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]

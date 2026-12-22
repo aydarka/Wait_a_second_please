@@ -1,8 +1,9 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-// Small in-game menu in the top-right corner that switches ControlOptions, plus the camera fit for portrait screens.
-// Creates itself on launch; nothing needs adding to a scene. The scene's TimeScaleController can hide the button.
+// Small in-game menu in the top-right corner that switches ControlOptions, plus the camera fit for portrait screens and,
+// on a computer, the captured cursor. Creates itself on launch; nothing needs adding to a scene. The scene's
+// TimeScaleController can hide the button.
 [DisallowMultipleComponent]
 public sealed class ControlsPanel : MonoBehaviour
 {
@@ -19,6 +20,7 @@ public sealed class ControlsPanel : MonoBehaviour
     private static ControlsPanel instance;
 
     private bool open;
+    private bool cursorEverCaptured;
     private Rect menuRect;
     private Rect timeRect;
     private Rect verticalRect;
@@ -33,7 +35,7 @@ public sealed class ControlsPanel : MonoBehaviour
     public static bool ButtonShown { get; set; } = true;
 
     // Whether a pointer at this screen position (Input System coordinates) is on the menu,
-    // so the press must not run time and the cursor must not tilt the player.
+    // so the press is not a tap on the game (restart, counter-shot). A captured cursor sits in the middle, off the menu.
     public static bool Covers(Vector2 pointerPosition)
     {
         if (instance == null || !instance.isActiveAndEnabled || !ButtonShown) return false;
@@ -53,14 +55,11 @@ public sealed class ControlsPanel : MonoBehaviour
 
     private void Update()
     {
-        if (!ButtonShown)
-        {
-            open = false;
-            return;
-        }
         var pointer = Pointer.current;
-        if (!Application.isFocused || pointer == null || !pointer.press.wasPressedThisFrame) return;
-        switch (HitTest(pointer.position.ReadValue()))
+        bool pressed = Application.isFocused && pointer != null && pointer.press.wasPressedThisFrame;
+        Hit hit = pressed && ButtonShown ? HitTest(pointer.position.ReadValue()) : Hit.None;
+        if (!ButtonShown) open = false;
+        switch (hit)
         {
             case Hit.Menu: open = !open; break;
             case Hit.TimeControl:
@@ -69,8 +68,40 @@ public sealed class ControlsPanel : MonoBehaviour
                     : ControlOptions.TimeControlMode.Tilt;
                 break;
             case Hit.VerticalDodge: ControlOptions.VerticalDodge = !ControlOptions.VerticalDodge; break;
-            case Hit.Orientation: ControlOptions.Portrait = !ControlOptions.Portrait; break;
+            // The phone choice; a computer stays landscape (ControlOptions.Portrait).
+            case Hit.Orientation: ControlOptions.Portrait = !ControlOptions.PortraitChoice; break;
         }
+        UpdateCursor(pressed && hit == Hit.None);
+    }
+
+    // On a computer the mouse turns the view (or moves the player, with Mouse Dodge), so during play the cursor is hidden and held in the window. Esc or the
+    // open menu lets it go; a click on the game (not on the menu) closes the menu and takes it back. The click still
+    // counts as a tap, so it restarts from the death screen. With a tilt sensor the cursor is left alone.
+    private void UpdateCursor(bool clickedGame)
+    {
+        bool captured = Cursor.lockState == CursorLockMode.Locked;
+        if (!TiltInput.UsesMouse)
+        {
+            if (captured) SetCursorCaptured(false);
+            return;
+        }
+        if (clickedGame) open = false;
+        var keyboard = Keyboard.current;
+        if (open || (keyboard != null && keyboard.escapeKey.wasPressedThisFrame))
+        {
+            if (captured) SetCursorCaptured(false);
+        }
+        else if (!captured && Application.isFocused && (clickedGame || !cursorEverCaptured))
+        {
+            SetCursorCaptured(true);
+            cursorEverCaptured = true;
+        }
+    }
+
+    private static void SetCursorCaptured(bool capture)
+    {
+        Cursor.lockState = capture ? CursorLockMode.Locked : CursorLockMode.None;
+        Cursor.visible = !capture;
     }
 
     private void LateUpdate()
