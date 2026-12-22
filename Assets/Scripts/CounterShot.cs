@@ -8,6 +8,10 @@ using UnityEngine.InputSystem;
 // the world darkens, the enemy and the pistol stand out white and a yellow ring closes on the enemy's chest: a tap
 // anywhere fires, and only after the shot does time pick up. If the ring closes first the chance is gone, the
 // pistol drops away and the enemy goes back into cover.
+// On a computer (Docs/pc-steam.md) there is no tap: from the close the body stands and the mouse turns the view
+// (PlayerLook), a yellow cross sits in the middle of the screen, and the shot goes off by itself the moment the cross
+// is on the enemy, from the feet to the top of the hat (a little wider when he is far), with no cover in between.
+// Turning takes longer than a tap, so the window is longer there. A click does nothing.
 // The shot flies in game time with the same air rings as enemy shots, always lands, and the enemy dies the
 // moment it arrives. As in Superhot the flight runs at normal speed in tilt time control, but only while no
 // enemy bullet is still coming at the player: another shot in the air keeps time in the player's hands.
@@ -32,16 +36,32 @@ public sealed class CounterShot : MonoBehaviour
     private float launchScale = 2.5f;
     [SerializeField] private AirRingTrail rings = new AirRingTrail();
 
+    [Header("Aiming by turning the view (computer)")]
+    [SerializeField, Min(0.1f), Tooltip("Real-time seconds the player has to bring the cross onto the enemy once the pistol is up, in place of the tap window: turning the view takes longer than a tap.")]
+    private float lookWindow = 2f;
+    [SerializeField, Min(0f), Tooltip("Real-time seconds from the ring's appearance before the shot may go off by itself, so an enemy already under the cross is not shot the very instant the chance opens.")]
+    private float autoFireDelay = 0.15f;
+    [SerializeField, Min(0.05f), Tooltip("Half the width of the enemy's silhouette for the cross, metres.")]
+    private float silhouetteRadius = 0.25f;
+    [SerializeField, Range(0f, 5f), Tooltip("The cross catches the enemy at least this many degrees from his body's axis, so a distant enemy, a few pixels wide, can still be caught. Near ones keep their silhouette.")]
+    private float minCatchAngle = 1f;
+    [SerializeField, Min(0f), Tooltip("How far the silhouette reaches above the head bone, metres: the hat.")]
+    private float hatHeight = 0.2f;
+    [SerializeField, Min(0.5f), Tooltip("Silhouette height from the feet when the enemy has no head bone, metres.")]
+    private float standingHeight = 1.95f;
+
     // Hooks for sound and effects: the shot leaves the muzzle (at that point); it reaches the enemy, who dies.
     public static event Action<Vector3> Fired;
     public static event Action<EnemyGunman> Landed;
-    // Hooks for the tap prompt: the chance to shoot back opens (for this many real seconds), and it closes,
-    // fired or missed.
+    // Hooks for the tap prompt: the chance to shoot back opens (for this many real seconds: tapWindow, or lookWindow
+    // on a computer), and it closes, fired or missed.
     public static event Action<float> TapWindowOpened;
     public static event Action<bool> TapWindowClosed;
     // Hook for the score: the tap that fires a shot, raised just before TapWindowClosed(true) and Fired. Gives the
     // enemy it is fired at, the real seconds from the ring's appearance to the tap, and the early taps this shot
     // saw: taps from the close until its ring appeared, while the pistol was coming up (none of them fired).
+    // On a computer it is raised when the shot goes off by itself: the seconds are those until the cross found
+    // the enemy, and there are no early taps.
     public static event Action<EnemyGunman, float, int> Tapped;
     // Hook for the dry click and the points lost: a tap in the run that fired nothing, once per tap. While a shot's
     // pistol is still coming up the tap is early for it: target is that shot's enemy (the oldest, if several) and
@@ -53,12 +73,16 @@ public sealed class CounterShot : MonoBehaviour
     // Shots whose pistol is still coming up, oldest first: a tap now is early for them.
     private static readonly List<CounterShot> drawing = new List<CounterShot>();
     private static int tapUsedFrame = -1;
+    private const string CoverLayer = "StreetCover";
 
     private EnemyGunman target;
+    private Transform head;
+    private int coverMask;
     private PlayerGun gun;
     private Renderer[] parts;
     private bool windowOpen;
     private float windowOpenedAt;
+    private float windowSeconds;
     private int earlyTaps;
     private bool launched;
     private bool slowHeld;
@@ -120,6 +144,12 @@ public sealed class CounterShot : MonoBehaviour
     private void Prepare(EnemyGunman enemy)
     {
         target = enemy;
+        // The same head bone EnemyGunman aims a head shot at: the silhouette follows it out of a crouch.
+        foreach (var bone in enemy.GetComponentsInChildren<Transform>(true))
+            if (bone.name == "head1") { head = bone; break; }
+        coverMask = LayerMask.GetMask(CoverLayer);
+        // On a computer the mouse turns the view from now on; with a tilt sensor nothing changes.
+        PlayerLook.Hold(this);
         initialScale = transform.localScale;
         parts = GetComponentsInChildren<Renderer>();
         SetVisible(false);
@@ -137,15 +167,21 @@ public sealed class CounterShot : MonoBehaviour
             Destroy(gameObject);
             return;
         }
-        // The enemy may still be stepping out of cover, so the aim follows his chest every frame.
-        if (gun != null) gun.Aim(target.TargetPoint);
+        // The enemy may still be stepping out of cover, so the aim follows his chest every frame. While the player
+        // turns the view, the pistol points where the cross is instead.
+        var view = Camera.main;
+        if (gun != null) gun.Aim(PlayerLook.Active && view != null ? CrossPoint(view) : target.TargetPoint);
         if (!launched)
         {
-            WaitForTap();
+            WaitForTap(view);
             return;
         }
-        // The shot is out: a moment later the slow motion lets go.
-        if (slowHeld && Time.unscaledTime - launchedAt >= slowAfterShot) HoldSlowMotion(false);
+        // The shot is out: a moment later the slow motion lets go, and the view goes back to the run.
+        if (slowHeld && Time.unscaledTime - launchedAt >= slowAfterShot)
+        {
+            HoldSlowMotion(false);
+            PlayerLook.Release(this);
+        }
         if (!slowHeld) HoldTimeWhileSafe();
 
         Vector3 path = target.TargetPoint - launchPosition;
@@ -163,22 +199,30 @@ public sealed class CounterShot : MonoBehaviour
     }
 
     // The chance opens once the pistol is up; the ring closes over the window in real time, as the moment is
-    // held slow. The oldest waiting shot takes the tap.
-    private void WaitForTap()
+    // held slow. The oldest waiting shot takes the tap. On a computer each waiting shot goes off by itself once
+    // the cross is on its enemy, one shot a frame; the window is longer there. The cross shows only while a shot is
+    // possible: with the ring, gone with the shot or the end of the window.
+    private void WaitForTap(Camera view)
     {
+        bool aimsByLook = PlayerLook.Active;
         if (!windowOpen)
         {
             if (gun != null && !gun.IsUp) return;
             windowOpen = true;
             windowOpenedAt = Time.unscaledTime;
+            windowSeconds = aimsByLook ? lookWindow : tapWindow;
             drawing.Remove(this);
             waiting.Add(this);
-            TapWindowOpened?.Invoke(tapWindow);
+            TapWindowOpened?.Invoke(windowSeconds);
         }
-        float closing = (Time.unscaledTime - windowOpenedAt) / tapWindow;
+        float open = Time.unscaledTime - windowOpenedAt;
+        float closing = open / windowSeconds;
         ShotEffects.TargetRing(this, closing);
-        var view = Camera.main;
-        if (view != null && waiting.Count > 0 && waiting[0] == this && TappedThisFrame())
+        ShotEffects.Crosshair(this, aimsByLook);
+        bool fire = view != null && (aimsByLook
+            ? tapUsedFrame != Time.frameCount && open >= autoFireDelay && UnderCross(view)
+            : waiting.Count > 0 && waiting[0] == this && TappedThisFrame());
+        if (fire)
         {
             tapUsedFrame = Time.frameCount;
             Tapped?.Invoke(target, Time.unscaledTime - windowOpenedAt, earlyTaps);
@@ -215,10 +259,59 @@ public sealed class CounterShot : MonoBehaviour
     // A tap anywhere but on the controls menu, not one another shot already took this frame.
     private static bool TappedThisFrame() => tapUsedFrame != Time.frameCount && PressedThisFrame();
 
+    // Never with the mouse: on a computer the shot goes off by itself, and a click is neither a shot nor a dry tap.
     private static bool PressedThisFrame()
     {
+        if (TiltInput.UsesMouse) return false;
         var pointer = Pointer.current;
         return pointer != null && pointer.press.wasPressedThisFrame && !ControlsPanel.Covers(pointer.position.ReadValue());
+    }
+
+    // Whether the middle of the screen is on this enemy, a body from the feet to the top of the hat, or within
+    // minCatchAngle of it when he is far, and the part of him nearest the cross is not behind anything on the cover
+    // layer: legs behind a car do not count. Judged on the frame the player last saw.
+    private bool UnderCross(Camera view)
+    {
+        Transform eyes = view.transform;
+        Vector3 feet = target.transform.position;
+        Vector3 top = head != null ? head.position + Vector3.up * hatHeight : feet + Vector3.up * standingHeight;
+        ClosestOnRay(eyes.position, eyes.forward, feet, top, out float along, out Vector3 nearest, out float miss);
+        float catchRadius = Mathf.Max(silhouetteRadius, along * Mathf.Tan(minCatchAngle * Mathf.Deg2Rad));
+        if (miss > catchRadius) return false;
+        // The line of sight to that part of the body, not the cross's own ray: past the edge of his cover the ray
+        // would strike the wall beside him.
+        Vector3 toBody = nearest - eyes.position;
+        float clear = toBody.magnitude - silhouetteRadius;
+        return coverMask == 0 || clear <= 0f ||
+            !Physics.Raycast(eyes.position, toBody.normalized, clear, coverMask, QueryTriggerInteraction.Ignore);
+    }
+
+    // Where the cross points, as far away as the enemy is: the pistol turns to it.
+    private Vector3 CrossPoint(Camera view)
+    {
+        Transform eyes = view.transform;
+        return eyes.position + eyes.forward * Vector3.Distance(eyes.position, target.TargetPoint);
+    }
+
+    // Where a ray (unit direction) comes closest to a segment from a to b: how far along the ray, the point on the
+    // segment, and how far apart they are there. The nearest pair of points on the two lines, kept on the segment
+    // and in front of the eyes.
+    private static void ClosestOnRay(Vector3 origin, Vector3 direction, Vector3 a, Vector3 b, out float along,
+        out Vector3 nearest, out float miss)
+    {
+        Vector3 segment = b - a;
+        Vector3 offset = origin - a;
+        float lengthSquared = Mathf.Max(segment.sqrMagnitude, 1e-6f);
+        float lean = Vector3.Dot(direction, segment);
+        float ahead = Vector3.Dot(direction, offset);
+        float side = Vector3.Dot(segment, offset);
+        float parallel = lengthSquared - lean * lean;
+        float s = parallel > 1e-6f ? Mathf.Clamp01((side - ahead * lean) / parallel) : 0f;
+        along = Mathf.Max(0f, s * lean - ahead);
+        s = Mathf.Clamp01((side + along * lean) / lengthSquared);
+        along = Mathf.Max(0f, s * lean - ahead);
+        nearest = a + segment * s;
+        miss = Vector3.Distance(origin + direction * along, nearest);
     }
 
     private void CloseWindow(bool fired)
@@ -254,6 +347,7 @@ public sealed class CounterShot : MonoBehaviour
         HoldSlowMotion(false);
         TimeScaleController.ReleaseNormalTime(this);
         PlayerGun.Holster(this);
+        PlayerLook.Release(this);
     }
 
     // Slow motion from the dodge until just after the shot, in both time controls.

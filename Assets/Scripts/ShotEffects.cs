@@ -4,7 +4,8 @@ using UnityEngine.Rendering;
 
 // Shot visuals that are not part of a bullet: the Matrix-style rings a bullet leaves hanging in the air,
 // the red aim glint on a levelling gun, the yellow muzzle flash, the sparks where a bullet strikes cover,
-// and the shoot-back moment: the world darkened, the enemy and the pistol white, a yellow ring on the enemy.
+// and the shoot-back moment: the world darkened, the enemy and the pistol white, a yellow ring on the enemy,
+// and on a computer a yellow cross in the middle of the screen.
 // Created on first use, one per scene. Rings age in game time inside WaitASecond/ShotRings,
 // so once a ring is placed the CPU never touches it again.
 [DisallowMultipleComponent]
@@ -49,6 +50,28 @@ public sealed class ShotEffects : MonoBehaviour
     private const int DrySparkStreaks = 4;
     // Pulled this far towards the eyes so the gun does not cut it, metres, but never past the camera's near plane.
     private const float DrySparkTowardCamera = 0.06f;
+    // On a computer the player aims by turning the view (Docs/pc-steam.md): a small yellow cross in the middle of the
+    // screen, black-edged like the ring, sized in pixels at a 1080-pixel-high screen. Four arms around an open middle,
+    // so the target stays in sight. It rides the camera, so it never lags a turn.
+    private const float CrosshairGapPixels = 5f;
+    private const float CrosshairArmPixels = 12f;
+    private const float CrosshairHalfWidthPixels = 1.75f;
+    private const float CrosshairEdgePixels = 1.5f;
+    // Just past the camera's near plane, so the pistol (0.42 m) never covers it: this share of the near distance.
+    private const float CrosshairNearShare = 1.1f;
+    // On a computer the player may look away from a bullet coming at him: a wedge at the screen edge on the
+    // bullet's side, pointing out at it, in the bullet's own hint colour and black-edged. Only for bullets that
+    // would hit or pass close (white ones need nothing done); it grows as the bullet nears, shrinks away as a
+    // bullet turns white, and is gone once the bullet is in the frame or past the eyes. Pixels at a 1080-pixel-high
+    // screen; several bullets from one side stack inwards as a row of wedges instead of merging.
+    private const float WedgeFarPixels = 22f;
+    private const float WedgeNearPixels = 44f;
+    // Game seconds before the eyes at which a wedge is still at its smallest: about the flight from 40 m.
+    private const float WedgeFarSeconds = 0.5f;
+    private const float WedgeWidthShare = 0.9f;
+    private const float WedgeEdgePixels = 2f;
+    private const float WedgeMarginPixels = 14f;
+    private const float WedgeGapPixels = 6f;
 
     private static readonly int ShotTimeId = Shader.PropertyToID("_ShotTime");
     private static readonly Vector2[] Corners =
@@ -104,6 +127,7 @@ public sealed class ShotEffects : MonoBehaviour
         public Renderer[] EnemyParts;
         public bool HasRing;
         public float RingClosing;
+        public bool HasCrosshair;
     }
 
     // The raise from the waiting pose reads as lowering the gun, so the glint waits until it is levelled.
@@ -142,6 +166,18 @@ public sealed class ShotEffects : MonoBehaviour
     private GameObject dimCard;
     private Material dimMaterial;
     private Material killerMaterial;
+    private Material inkMaterial;
+    private GameObject crosshair;
+    private Mesh crosshairMesh;
+    private float crosshairFov = -1f;
+    private float crosshairDistance;
+    private GameObject wedges;
+    private Mesh wedgeMesh;
+    private readonly List<Vector3> wedgeVertices = new List<Vector3>();
+    private readonly List<Color> wedgeColors = new List<Color>();
+    private readonly List<int> wedgeTriangles = new List<int>();
+    private readonly List<Vector3> placedWedges = new List<Vector3>();
+    private bool runOver;
     private float dimAmount;
     private EnemyGunman steppingShooter;
     private Color red = new Color(0.89f, 0.09f, 0.04f);
@@ -273,6 +309,14 @@ public sealed class ShotEffects : MonoBehaviour
         focus.RingClosing = closing;
     }
 
+    // While the player aims by turning the view (a computer): the cross in the middle of the screen, shown until
+    // this is called with false or the focus ends.
+    public static void Crosshair(object owner, bool show)
+    {
+        if (instance == null || owner == null || !instance.focuses.TryGetValue(owner, out var focus)) return;
+        focus.HasCrosshair = show;
+    }
+
     public static void EndFocus(object owner)
     {
         if (instance != null && owner != null) instance.focuses.Remove(owner);
@@ -303,7 +347,7 @@ public sealed class ShotEffects : MonoBehaviour
     private void Awake()
     {
         var ringMaterial = Resources.Load<Material>("ShotRings");
-        var inkMaterial = Resources.Load<Material>("ShotInk");
+        inkMaterial = Resources.Load<Material>("ShotInk");
         if (ringMaterial == null || inkMaterial == null)
         {
             Debug.LogError("ShotEffects requires the ShotRings and ShotInk materials in a Resources folder.", this);
@@ -342,6 +386,10 @@ public sealed class ShotEffects : MonoBehaviour
         if (ringMesh != null) Destroy(ringMesh);
         if (inkMesh != null) Destroy(inkMesh);
         if (dimMaterial != null) Destroy(dimMaterial);
+        if (crosshair != null) Destroy(crosshair);
+        if (crosshairMesh != null) Destroy(crosshairMesh);
+        if (wedges != null) Destroy(wedges);
+        if (wedgeMesh != null) Destroy(wedgeMesh);
     }
 
     private Mesh CreateLayer(string layerName, Material material)
@@ -453,7 +501,10 @@ public sealed class ShotEffects : MonoBehaviour
 
     private void ShowSpotlight(Transform shooter)
     {
-        // Death outranks every other tell: no aim marks, flashes, sparks or shoot-back focus on the death screen.
+        // Death outranks every other tell: no aim marks, flashes, sparks, shoot-back focus or edge wedges on the
+        // death screen.
+        runOver = true;
+        if (wedges != null) wedges.SetActive(false);
         glints.Clear();
         flashes.Clear();
         sparks.Clear();
@@ -511,6 +562,8 @@ public sealed class ShotEffects : MonoBehaviour
         // Rings are stored in world space; the bounds just follow the camera so they are never culled.
         ringMesh.bounds = new Bounds(focus, Vector3.one * BoundsSize);
         UpdateFocus(view);
+        UpdateCrosshair(view);
+        UpdateWedges(view);
         BuildTells(view);
         inkMesh.bounds = new Bounds(focus, Vector3.one * BoundsSize);
     }
@@ -545,6 +598,193 @@ public sealed class ShotEffects : MonoBehaviour
         stopWhite.Clear();
         foreach (var part in whitened.Keys) if (!wantWhite.Contains(part)) stopWhite.Add(part);
         foreach (var part in stopWhite) Unwhiten(part);
+    }
+
+    // The cross shows while any waiting counter-shot asks for it. It is a child of the camera, built in the camera's
+    // own space, and rebuilt only when the field of view changes.
+    private void UpdateCrosshair(Camera view)
+    {
+        bool show = false;
+        foreach (var entry in focuses.Values) show |= entry.HasCrosshair;
+        if (!show || view == null || inkMaterial == null)
+        {
+            if (crosshair != null) crosshair.SetActive(false);
+            return;
+        }
+        if (EnsureCameraLayer(view, ref crosshair, ref crosshairMesh, "Crosshair")) crosshairFov = -1f;
+        float distance = view.nearClipPlane * CrosshairNearShare;
+        if (crosshairFov != view.fieldOfView || crosshairDistance != distance) BuildCrosshair(view.fieldOfView, distance);
+        crosshair.SetActive(true);
+    }
+
+    // A mesh of ink that rides the camera, built in the camera's own space: true when it was made anew.
+    private bool EnsureCameraLayer(Camera view, ref GameObject layer, ref Mesh mesh, string layerName)
+    {
+        if (layer != null && layer.transform.parent == view.transform) return false;
+        if (layer != null) Destroy(layer);
+        layer = new GameObject(layerName, typeof(MeshFilter), typeof(MeshRenderer));
+        layer.transform.SetParent(view.transform, false);
+        if (mesh == null)
+        {
+            mesh = new Mesh { name = layerName };
+            mesh.MarkDynamic();
+        }
+        layer.GetComponent<MeshFilter>().sharedMesh = mesh;
+        var layerRenderer = layer.GetComponent<MeshRenderer>();
+        layerRenderer.sharedMaterial = inkMaterial;
+        layerRenderer.shadowCastingMode = ShadowCastingMode.Off;
+        layerRenderer.receiveShadows = false;
+        return true;
+    }
+
+    // Wedges for the bullets out of view, rebuilt every frame while any shows. On a computer only (a phone has no
+    // look to turn away with), and never on the death screen, nor while time stands still.
+    private void UpdateWedges(Camera view)
+    {
+        wedgeVertices.Clear();
+        wedgeColors.Clear();
+        wedgeTriangles.Clear();
+        placedWedges.Clear();
+        if (view != null && inkMaterial != null && !runOver && Time.timeScale > 0f && PlayerLook.Active)
+        {
+            Transform eyes = view.transform;
+            float tanVertical = Mathf.Tan(view.fieldOfView * 0.5f * Mathf.Deg2Rad);
+            float tanHorizontal = tanVertical * view.aspect;
+            float halfHeight = ReferenceScreenHeight * 0.5f;
+            float halfWidth = halfHeight * view.aspect;
+            foreach (var bullet in Projectile.Approaching)
+            {
+                if (bullet == null) continue;
+                float danger = bullet.HintDanger;
+                if (danger < 0.02f) continue;
+                Vector3 local = eyes.InverseTransformPoint(bullet.transform.position);
+                if (local.z > view.nearClipPlane && Mathf.Abs(local.x) <= local.z * tanHorizontal &&
+                    Mathf.Abs(local.y) <= local.z * tanVertical) continue;
+                // Its side in screen pixels, without dividing by depth: a bullet beside the eyes keeps its side.
+                var side = new Vector2(local.x / tanHorizontal * halfWidth, local.y / tanVertical * halfHeight);
+                if (side.sqrMagnitude < 1e-6f) continue;
+                side.Normalize();
+                bullet.PredictMeeting(view, out float seconds, out _, out _);
+                float length = danger * Mathf.Lerp(WedgeNearPixels, WedgeFarPixels, Mathf.Clamp01(seconds / WedgeFarSeconds));
+                PlaceWedge(side, length, halfWidth, halfHeight, bullet.HintColor);
+            }
+        }
+        if (wedgeTriangles.Count == 0)
+        {
+            if (wedges != null) wedges.SetActive(false);
+            return;
+        }
+        EnsureCameraLayer(view, ref wedges, ref wedgeMesh, "Offscreen Bullets");
+        // Pixels to the camera's space, on a plane just past the near plane, like the crosshair.
+        float distance = view.nearClipPlane * CrosshairNearShare;
+        float pixel = 2f * distance * Mathf.Tan(view.fieldOfView * 0.5f * Mathf.Deg2Rad) / ReferenceScreenHeight;
+        for (int i = 0; i < wedgeVertices.Count; i++)
+        {
+            Vector3 v = wedgeVertices[i];
+            wedgeVertices[i] = new Vector3(v.x * pixel, v.y * pixel, distance);
+        }
+        wedgeMesh.Clear();
+        wedgeMesh.SetVertices(wedgeVertices);
+        wedgeMesh.SetColors(wedgeColors);
+        wedgeMesh.SetTriangles(wedgeTriangles, 0);
+        wedges.SetActive(true);
+    }
+
+    // On the edge where the line from the middle of the screen towards the bullet leaves it, inset by a margin;
+    // a wedge that would cover one already placed moves inwards along the same line. Pixels from the middle.
+    private void PlaceWedge(Vector2 side, float length, float halfWidth, float halfHeight, Color tone)
+    {
+        float reachX = halfWidth - WedgeMarginPixels - length * 0.5f;
+        float reachY = halfHeight - WedgeMarginPixels - length * 0.5f;
+        float reach = Mathf.Min(Mathf.Abs(side.x) > 1e-4f ? reachX / Mathf.Abs(side.x) : float.MaxValue,
+            Mathf.Abs(side.y) > 1e-4f ? reachY / Mathf.Abs(side.y) : float.MaxValue);
+        Vector2 centre = side * Mathf.Max(0f, reach);
+        for (int tries = 0; tries < 6; tries++)
+        {
+            bool clear = true;
+            foreach (var placed in placedWedges)
+            {
+                if (Vector2.Distance(centre, placed) < (length + placed.z) * 0.5f + WedgeGapPixels)
+                {
+                    clear = false;
+                    break;
+                }
+            }
+            if (clear) break;
+            centre -= side * (length + WedgeGapPixels);
+        }
+        placedWedges.Add(new Vector3(centre.x, centre.y, length));
+        if (QualitySettings.activeColorSpace == ColorSpace.Linear) tone = tone.linear;
+        AddWedge(centre, side, length, WedgeEdgePixels, black);
+        AddWedge(centre, side, length, 0f, tone);
+    }
+
+    // An arrowhead pointing out along the side, with a notch at the back, in pixels; grow widens it for the edge.
+    private void AddWedge(Vector2 centre, Vector2 along, float length, float grow, Color color)
+    {
+        var across = new Vector2(-along.y, along.x);
+        float half = length * 0.5f;
+        float width = length * WedgeWidthShare * 0.5f;
+        Vector2 tip = centre + along * (half + grow * 2f);
+        Vector2 left = centre - along * (half + grow) + across * (width + grow * 1.5f);
+        Vector2 right = centre - along * (half + grow) - across * (width + grow * 1.5f);
+        Vector2 notch = centre - along * (length * 0.2f + grow * 1.5f);
+        int first = wedgeVertices.Count;
+        wedgeVertices.Add(tip);
+        wedgeVertices.Add(left);
+        wedgeVertices.Add(notch);
+        wedgeVertices.Add(right);
+        for (int i = 0; i < 4; i++) wedgeColors.Add(color);
+        wedgeTriangles.Add(first);
+        wedgeTriangles.Add(first + 1);
+        wedgeTriangles.Add(first + 2);
+        wedgeTriangles.Add(first);
+        wedgeTriangles.Add(first + 2);
+        wedgeTriangles.Add(first + 3);
+    }
+
+    // The black edge first, the yellow drawn over it, as the other tells are.
+    private void BuildCrosshair(float fieldOfView, float distance)
+    {
+        crosshairFov = fieldOfView;
+        crosshairDistance = distance;
+        float pixel = 2f * Mathf.Tan(fieldOfView * 0.5f * Mathf.Deg2Rad) * distance / ReferenceScreenHeight;
+        var vertices = new List<Vector3>();
+        var colors = new List<Color>();
+        var triangles = new List<int>();
+        AddCross(vertices, colors, triangles, distance, pixel, CrosshairEdgePixels * pixel, black);
+        AddCross(vertices, colors, triangles, distance, pixel, 0f, yellow);
+        crosshairMesh.Clear();
+        crosshairMesh.SetVertices(vertices);
+        crosshairMesh.SetColors(colors);
+        crosshairMesh.SetTriangles(triangles, 0);
+    }
+
+    private static void AddCross(List<Vector3> vertices, List<Color> colors, List<int> triangles, float distance,
+        float pixel, float grow, Color color)
+    {
+        float from = CrosshairGapPixels * pixel - grow;
+        float to = (CrosshairGapPixels + CrosshairArmPixels) * pixel + grow;
+        float halfWidth = CrosshairHalfWidthPixels * pixel + grow;
+        for (int arm = 0; arm < 4; arm++)
+        {
+            float angle = arm * 0.5f * Mathf.PI;
+            var along = new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f);
+            var across = new Vector3(-along.y, along.x, 0f);
+            var depth = new Vector3(0f, 0f, distance);
+            int first = vertices.Count;
+            vertices.Add(depth + along * from - across * halfWidth);
+            vertices.Add(depth + along * from + across * halfWidth);
+            vertices.Add(depth + along * to + across * halfWidth);
+            vertices.Add(depth + along * to - across * halfWidth);
+            for (int i = 0; i < 4; i++) colors.Add(color);
+            triangles.Add(first);
+            triangles.Add(first + 1);
+            triangles.Add(first + 2);
+            triangles.Add(first);
+            triangles.Add(first + 2);
+            triangles.Add(first + 3);
+        }
     }
 
     // A flat card covering the view just past the near plane; its material decides when it draws and how dark.
@@ -606,6 +846,7 @@ public sealed class ShotEffects : MonoBehaviour
         focuses.Clear();
         dimAmount = 0f;
         if (dimCard != null) dimCard.SetActive(false);
+        if (crosshair != null) crosshair.SetActive(false);
         stopWhite.Clear();
         stopWhite.AddRange(whitened.Keys);
         foreach (var part in stopWhite) Unwhiten(part);

@@ -79,6 +79,8 @@ public class Projectile : MonoBehaviour
     private BulletTones closeTones;
     private BulletTones shownTones;
     private BulletTones targetTones;
+    private float shownDanger;
+    private float targetDanger;
 
     private const string DefaultBlockerLayer = "StreetCover";
 
@@ -106,6 +108,11 @@ public class Projectile : MonoBehaviour
     public static bool AnyApproaching => approaching.Count > 0;
     // The enemy bullets still on their way to the player. Read only; do not keep it across frames.
     public static IReadOnlyCollection<Projectile> Approaching => approaching;
+    // For the mark at the screen edge while the bullet is out of view: how far its shown colour has gone from the
+    // white of a miss (0) to the orange or yellow of a hit or a close one (1), settling as the colour does, so the
+    // mark shrinks away instead of blinking on the edge between the two; and the shown middle tone itself.
+    public float HintDanger => shownDanger;
+    public Color HintColor => shownTones.mid;
 
     // How this bullet meets the player if he stays where he is now: game seconds until it reaches the plane of
     // his eyes (he runs forward meanwhile), how far from his eyes it passes there, and whether it is still in
@@ -170,6 +177,7 @@ public class Projectile : MonoBehaviour
         // It leaves the muzzle in its own colour at once (aimed at the eyes, a hit), not fading in from its last
         // flight; a path that never meets the player is white.
         targetTones = missTones;
+        targetDanger = 0f;
         UpdateHint(view, true);
     }
 
@@ -275,15 +283,22 @@ public class Projectile : MonoBehaviour
         if (!passedPlayer && view != null)
         {
             if (!Meet(view, out float seconds, out _, out float missDistance, out bool inFrame))
+            {
                 targetTones = missTones;
+                targetDanger = 0f;
+            }
             // At the crossing itself the sums run out; the hint judged a moment before stands.
             else if (seconds >= 0f)
+            {
                 targetTones = missDistance <= hitRadius && inFrame ? hitTones
                     : missDistance <= closeDistance ? closeTones
                     : missTones;
+                targetDanger = missDistance <= closeDistance ? 1f : 0f;
+            }
         }
         float blend = snap || hintBlendSeconds <= 0f ? 1f : 1f - Mathf.Exp(-Time.unscaledDeltaTime / hintBlendSeconds);
         shownTones = BulletTones.Lerp(shownTones, targetTones, blend);
+        shownDanger = Mathf.Lerp(shownDanger, targetDanger, blend);
         hintBlock.SetColor(LitToneId, shownTones.lit);
         hintBlock.SetColor(MidToneId, shownTones.mid);
         hintBlock.SetColor(ShadeToneId, shownTones.shade);
@@ -334,9 +349,11 @@ public class Projectile : MonoBehaviour
 
     // Whether the bullet was still in the frame at the camera's near plane on its way in, i.e. right up to the
     // eyes; crossing is relative to the eyes. It counts as in the frame while any of its drawn size is inside.
+    // The frame is the run view's: while the player turns the view to shoot back on a computer, a bullet aimed at
+    // the eyes still hits and a miss still misses, wherever the view turns.
     private bool InFrameAtEyes(Vector3 crossing, Vector3 approach, Camera view)
     {
-        Quaternion eyes = view.transform.rotation;
+        Quaternion eyes = PlayerLook.RunRotation;
         float closing = -Vector3.Dot(approach, eyes * Vector3.forward);
         if (closing <= 0f) return false;
         float depth = view.nearClipPlane;

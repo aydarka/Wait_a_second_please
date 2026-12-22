@@ -29,6 +29,12 @@ public sealed class GameSession : MonoBehaviour
     private AnimationCurve hitScreenOut = new AnimationCurve(new Keyframe(0f, 1f, 0f, 0f), new Keyframe(1f, 0f, -2.5f, 0f));
     [SerializeField] private Color red = new Color(0.85f, 0.04f, 0.04f);
 
+    [Header("Shooter out of view (computer)")]
+    [SerializeField, Min(0.01f), Tooltip("Real-time seconds the head takes to turn to a shooter the hole would not fit around on screen; the red closes in meanwhile.")]
+    private float shooterTurnSeconds = 0.35f;
+    [SerializeField, Range(0.3f, 1.2f), Tooltip("Share of the hole's tip radius that must stay on screen around the shooter, or the head turns to him. The tips reach 0.7 to 1.2 of it, so at 1.2 the whole star of red teeth shows, tips and all.")]
+    private float shooterFitShare = 1.2f;
+
     [Header("Crash into an obstacle")]
     [SerializeField, Min(0f), Tooltip("How far a crash throws the eyes back against the run, metres, so the obstacle is seen whole.")]
     private float crashThrowBack = 3f;
@@ -64,12 +70,14 @@ public sealed class GameSession : MonoBehaviour
     private float closedHoleRadius;
     private float leaveTime = float.PositiveInfinity;
     private float runDistance;
-    // A crash throws the eyes back from where they hit to where the whole obstacle is in view.
+    // A crash throws the eyes back from where they hit to where the whole obstacle is in view; a shooter out of
+    // view turns the head to him, the eyes staying where they are. Over throwSeconds of real time.
     private Transform thrownEyes;
     private Vector3 throwFrom;
     private Vector3 throwTo;
     private Quaternion throwFromRotation;
     private Quaternion throwToRotation;
+    private float throwSeconds;
 
     // Shooter is the enemy whose bullet hit, and the hit screen closes on him. Anything else is an obstacle the
     // player ran into at point: the crash throws the eyes back and the hit screen closes on the whole obstacle.
@@ -124,8 +132,9 @@ public sealed class GameSession : MonoBehaviour
         float age = now - endTime;
         if (thrownEyes != null)
         {
-            // Out fast, settling where the obstacle is seen whole; time stands still, so nothing else moves the eyes.
-            float thrown = 1f - Mathf.Pow(1f - Mathf.Clamp01(age / crashThrowSeconds), 3f);
+            // Out fast, settling where the obstacle or the shooter is seen whole; time stands still, so nothing
+            // else moves the eyes.
+            float thrown = 1f - Mathf.Pow(1f - Mathf.Clamp01(age / Mathf.Max(0.01f, throwSeconds)), 3f);
             thrownEyes.SetPositionAndRotation(
                 Vector3.Lerp(throwFrom, throwTo, thrown),
                 Quaternion.Slerp(throwFromRotation, throwToRotation, thrown));
@@ -189,15 +198,98 @@ public sealed class GameSession : MonoBehaviour
     }
 
     // The hole closes on the shooter: centred between his feet and hat, sized to his height on screen. He steps
-    // back to where he fired from, so the hole opens there and not behind his cover.
+    // back to where he fired from, so the hole opens there and not behind his cover. On a computer the player
+    // may be looking away: if the hole would not fit on screen around him, the head turns to him while the red
+    // closes in, only as far as it takes. On a phone, or with the hole on screen, the eyes stay as they are.
     private void FrameShooter(Camera view, EnemyGunman gunman, ref Vector2 centre)
     {
         Vector3 stand = gunman.ShootingPosition;
+        Transform eyes = view.transform;
+        if (PlayerLook.Active && !ShooterFits(view, stand, out float keep))
+        {
+            throwFrom = eyes.position;
+            throwTo = eyes.position;
+            throwFromRotation = eyes.rotation;
+            throwToRotation = TurnTo(view, stand + Vector3.up * ShooterHeight * 0.5f, keep);
+            throwSeconds = shooterTurnSeconds;
+            thrownEyes = eyes;
+            // Measured from where the head ends up: it turns there for the measure and comes straight back.
+            eyes.rotation = throwToRotation;
+            MeasureShooter(view, stand, ref centre);
+            eyes.rotation = throwFromRotation;
+            return;
+        }
+        MeasureShooter(view, stand, ref centre);
+    }
+
+    private void MeasureShooter(Camera view, Vector3 stand, ref Vector2 centre)
+    {
         Vector3 feet = view.WorldToViewportPoint(stand);
         Vector3 hat = view.WorldToViewportPoint(stand + Vector3.up * ShooterHeight);
         if (feet.z <= 0f || hat.z <= 0f) return;
         centre = ClampCentre(Vector2.Lerp(feet, hat, 0.5f));
         closedHoleRadius = Mathf.Max(closedHoleRadius, Mathf.Abs(hat.y - feet.y) * shooterHoleScale);
+    }
+
+    // Whether shooterFitShare of the hole's tip radius (keep, in screen heights) stays on screen around the
+    // shooter's middle as the eyes look now. False too when he is behind the eyes.
+    private bool ShooterFits(Camera view, Vector3 stand, out float keep)
+    {
+        Vector3 feet = view.WorldToViewportPoint(stand);
+        Vector3 hat = view.WorldToViewportPoint(stand + Vector3.up * ShooterHeight);
+        float tanVertical = Mathf.Tan(view.fieldOfView * 0.5f * Mathf.Deg2Rad);
+        float distance = Vector3.Distance(view.transform.position, stand + Vector3.up * ShooterHeight * 0.5f);
+        // His height on screen, in screen heights: as projected when in front, by distance otherwise.
+        float height = feet.z > 0f && hat.z > 0f ? Mathf.Abs(hat.y - feet.y)
+            : ShooterHeight / Mathf.Max(0.1f, distance * 2f * tanVertical);
+        keep = Mathf.Max(minShooterHole, height * shooterHoleScale) * shooterFitShare;
+        if (feet.z <= 0f || hat.z <= 0f) return false;
+        Vector2 middle = Vector2.Lerp(feet, hat, 0.5f);
+        Vector2 fit = FitOnScreen(middle, keep, view.aspect);
+        return Mathf.Abs(fit.x - middle.x) < 1e-4f && Mathf.Abs(fit.y - middle.y) < 1e-4f;
+    }
+
+    // The nearest place on screen (viewport) where a point keeps keep screen heights from every edge; the middle
+    // of the screen along an axis too short for it. Counted in screen heights across too, so the round hole fits
+    // the same both ways.
+    private static Vector2 FitOnScreen(Vector2 onScreen, float keep, float aspect)
+    {
+        float x = keep <= aspect - keep ? Mathf.Clamp(onScreen.x * aspect, keep, aspect - keep) / aspect : 0.5f;
+        float y = keep <= 1f - keep ? Mathf.Clamp(onScreen.y, keep, 1f - keep) : 0.5f;
+        return new Vector2(x, y);
+    }
+
+    // The head's rotation, the eyes where they are, that brings a point to the nearest place on screen where it
+    // keeps keep from the edges: first sideways about the street's up, then up or down about the head's own right
+    // only if it still sits too high or low, so the horizon stays as it is. A few rounds settle the perspective.
+    private static Quaternion TurnTo(Camera view, Vector3 point, float keep)
+    {
+        Transform eyes = view.transform;
+        Quaternion start = eyes.rotation;
+        Quaternion rotation = start;
+        Vector3 toPoint = point - eyes.position;
+        for (int round = 0; round < 4 && toPoint.sqrMagnitude > 0.0001f; round++)
+        {
+            eyes.rotation = rotation;
+            Vector3 seen = view.WorldToViewportPoint(point);
+            Vector2 target = seen.z > 0f ? FitOnScreen(seen, keep, view.aspect) : new Vector2(0.5f, 0.5f);
+            if (seen.z > 0f && Mathf.Abs(target.x - seen.x) < 0.002f && Mathf.Abs(target.y - seen.y) < 0.002f) break;
+            Vector3 ray = view.ViewportPointToRay(new Vector3(target.x, seen.z > 0f ? seen.y : 0.5f, 0f)).direction;
+            float yaw = Vector3.SignedAngle(Vector3.ProjectOnPlane(ray, Vector3.up), Vector3.ProjectOnPlane(toPoint, Vector3.up), Vector3.up);
+            rotation = Quaternion.AngleAxis(yaw, Vector3.up) * rotation;
+
+            eyes.rotation = rotation;
+            seen = view.WorldToViewportPoint(point);
+            if (seen.z <= 0f) continue;
+            target = FitOnScreen(seen, keep, view.aspect);
+            if (Mathf.Abs(target.y - seen.y) < 0.002f) continue;
+            ray = view.ViewportPointToRay(new Vector3(seen.x, target.y, 0f)).direction;
+            Vector3 right = rotation * Vector3.right;
+            float pitch = Vector3.SignedAngle(Vector3.ProjectOnPlane(ray, right), Vector3.ProjectOnPlane(toPoint, right), right);
+            rotation = Quaternion.AngleAxis(pitch, right) * rotation;
+        }
+        eyes.rotation = start;
+        return rotation;
     }
 
     // The eyes are right at the obstacle when the body hits it, so the crash throws them back against the run
@@ -223,14 +315,17 @@ public sealed class GameSession : MonoBehaviour
         foreach (var corner in corners) body.Encapsulate(corner);
 
         throwTo = throwFrom + Vector3.back * crashThrowBack + Vector3.down * crashDrop;
-        Vector3 ahead = Vector3.ProjectOnPlane(throwFromRotation * Vector3.forward, Vector3.up);
+        // From the run view, not where the player happens to look on a computer: the obstacle is ahead on the road.
+        Quaternion run = PlayerLook.RunRotation;
+        Vector3 ahead = Vector3.ProjectOnPlane(run * Vector3.forward, Vector3.up);
         if (ahead.sqrMagnitude < 0.0001f) ahead = Vector3.forward;
         Vector3 toObstacle = body.center - throwTo;
         Vector3 look = toObstacle.sqrMagnitude > 0.0001f
             ? Vector3.Slerp(ahead.normalized, toObstacle.normalized, crashLookAt)
             : ahead.normalized;
-        float side = Vector3.Dot(point - throwFrom, eyes.right) >= 0f ? 1f : -1f;
+        float side = Vector3.Dot(point - throwFrom, run * Vector3.right) >= 0f ? 1f : -1f;
         throwToRotation = Quaternion.LookRotation(look, Vector3.up) * Quaternion.AngleAxis(side * crashRoll, Vector3.forward);
+        throwSeconds = crashThrowSeconds;
         thrownEyes = eyes;
 
         // Measured from where the eyes end up: the eyes go there for the measure and come straight back.
