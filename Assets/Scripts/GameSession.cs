@@ -1,10 +1,11 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-// Run state: counts distance, ends the run on a hit and restarts the scene. Points are ScoreKeeper's;
+// Run state: counts distance, ends the run on a hit or a crash into an obstacle and restarts the scene. Points are ScoreKeeper's;
 // the lettering (title, score, CLOSE ONE, TOO LATE and the report) is GameHud's; this only tells it what happened.
 [DisallowMultipleComponent]
 public sealed class GameSession : MonoBehaviour
@@ -28,6 +29,20 @@ public sealed class GameSession : MonoBehaviour
     private AnimationCurve hitScreenOut = new AnimationCurve(new Keyframe(0f, 1f, 0f, 0f), new Keyframe(1f, 0f, -2.5f, 0f));
     [SerializeField] private Color red = new Color(0.85f, 0.04f, 0.04f);
 
+    [Header("Crash into an obstacle")]
+    [SerializeField, Min(0f), Tooltip("How far a crash throws the eyes back against the run, metres, so the obstacle is seen whole.")]
+    private float crashThrowBack = 3f;
+    [SerializeField, Min(0f), Tooltip("How far the eyes drop on the way back, metres.")]
+    private float crashDrop = 0.25f;
+    [SerializeField, Tooltip("Roll of the head once thrown back, degrees, away from the side that hit.")]
+    private float crashRoll = 6f;
+    [SerializeField, Range(0f, 1f), Tooltip("How far the eyes turn from straight ahead towards the middle of the obstacle.")]
+    private float crashLookAt = 0.5f;
+    [SerializeField, Min(0.01f), Tooltip("Real-time seconds the throw takes; the red closes in meanwhile.")]
+    private float crashThrowSeconds = 0.35f;
+    [SerializeField, Min(0.1f), Tooltip("Tip radius of the closed hole around an obstacle, in multiples of half its diagonal on screen. The red notches reach in to about half the tip radius, so near 2 they frame the obstacle without biting into it.")]
+    private float obstacleHoleScale = 2f;
+
     // Feet to hat top of a gunman, metres.
     private const float ShooterHeight = 1.95f;
 
@@ -48,11 +63,19 @@ public sealed class GameSession : MonoBehaviour
     private float openHoleRadius;
     private float closedHoleRadius;
     private float leaveTime = float.PositiveInfinity;
+    private float runDistance;
+    // A crash throws the eyes back from where they hit to where the whole obstacle is in view.
+    private Transform thrownEyes;
+    private Vector3 throwFrom;
+    private Vector3 throwTo;
+    private Quaternion throwFromRotation;
+    private Quaternion throwToRotation;
 
-    // Shooter is the enemy whose bullet hit; the hit screen closes on him.
+    // Shooter is the enemy whose bullet hit, and the hit screen closes on him. Anything else is an obstacle the
+    // player ran into at point: the crash throws the eyes back and the hit screen closes on the whole obstacle.
     public static void ReportPlayerHit(Vector3 point, Transform shooter)
     {
-        if (instance != null && !instance.isOver) instance.EndRun(shooter);
+        if (instance != null && !instance.isOver) instance.EndRun(point, shooter);
     }
 
     // A dodged shot. A close one (the bullet decides) stamps CLOSE ONE and returns true,
@@ -93,11 +116,20 @@ public sealed class GameSession : MonoBehaviour
     private void Update()
     {
         float now = Time.unscaledTime;
-        float distance = player != null ? Mathf.Max(0f, player.position.z - startZ) : 0f;
-        hud.SetScore(distance);
+        // The distance stops with the run: a crash throws the eyes back, not the run.
+        if (!isOver) runDistance = player != null ? Mathf.Max(0f, player.position.z - startZ) : 0f;
+        hud.SetScore(runDistance);
         if (!isOver) return;
 
         float age = now - endTime;
+        if (thrownEyes != null)
+        {
+            // Out fast, settling where the obstacle is seen whole; time stands still, so nothing else moves the eyes.
+            float thrown = 1f - Mathf.Pow(1f - Mathf.Clamp01(age / crashThrowSeconds), 3f);
+            thrownEyes.SetPositionAndRotation(
+                Vector3.Lerp(throwFrom, throwTo, thrown),
+                Quaternion.Slerp(throwFromRotation, throwToRotation, thrown));
+        }
         bool leaving = now >= leaveTime;
         var pointer = Pointer.current;
         bool tapped = pointer != null && pointer.press.wasPressedThisFrame && !ControlsPanel.Covers(pointer.position.ReadValue());
@@ -127,27 +159,18 @@ public sealed class GameSession : MonoBehaviour
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }
 
-    private void EndRun(Transform shooter)
+    private void EndRun(Vector3 point, Transform shooter)
     {
         isOver = true;
         endTime = Time.unscaledTime;
-        // The hole closes on the shooter: centred between his feet and hat, sized to his height on screen.
         Vector2 centre = new Vector2(0.5f, 0.5f);
         closedHoleRadius = Mathf.Max(0.01f, minShooterHole);
         var view = Camera.main;
         if (view != null && shooter != null)
         {
-            // He steps back to where he fired from, so the hole opens there and not behind his cover.
             var gunman = shooter.GetComponent<EnemyGunman>();
-            Vector3 stand = gunman != null ? gunman.ShootingPosition : shooter.position;
-            Vector3 feet = view.WorldToViewportPoint(stand);
-            Vector3 hat = view.WorldToViewportPoint(stand + Vector3.up * ShooterHeight);
-            if (feet.z > 0f && hat.z > 0f)
-            {
-                centre = Vector2.Lerp(feet, hat, 0.5f);
-                centre = new Vector2(Mathf.Clamp(centre.x, 0.05f, 0.95f), Mathf.Clamp(centre.y, 0.05f, 0.95f));
-                closedHoleRadius = Mathf.Max(closedHoleRadius, Mathf.Abs(hat.y - feet.y) * shooterHoleScale);
-            }
+            if (gunman != null) FrameShooter(view, gunman, ref centre);
+            else FrameCrash(view, point, shooter, ref centre);
             ShotEffects.Spotlight(shooter);
         }
         hitScreen.HoleCentre = centre;
@@ -164,6 +187,84 @@ public sealed class GameSession : MonoBehaviour
             dodge.enabled = false;
         Time.timeScale = 0f;
     }
+
+    // The hole closes on the shooter: centred between his feet and hat, sized to his height on screen. He steps
+    // back to where he fired from, so the hole opens there and not behind his cover.
+    private void FrameShooter(Camera view, EnemyGunman gunman, ref Vector2 centre)
+    {
+        Vector3 stand = gunman.ShootingPosition;
+        Vector3 feet = view.WorldToViewportPoint(stand);
+        Vector3 hat = view.WorldToViewportPoint(stand + Vector3.up * ShooterHeight);
+        if (feet.z <= 0f || hat.z <= 0f) return;
+        centre = ClampCentre(Vector2.Lerp(feet, hat, 0.5f));
+        closedHoleRadius = Mathf.Max(closedHoleRadius, Mathf.Abs(hat.y - feet.y) * shooterHoleScale);
+    }
+
+    // The eyes are right at the obstacle when the body hits it, so the crash throws them back against the run
+    // and a little down, the head turned partly towards the obstacle and rolled away from the side that hit. The
+    // hole closes on the whole obstacle as it is seen from there.
+    private void FrameCrash(Camera view, Vector3 point, Transform obstacle, ref Vector2 centre)
+    {
+        Transform eyes = view.transform;
+        throwFrom = eyes.position;
+        throwFromRotation = eyes.rotation;
+
+        // Each part's own box turns with it, so a car left at an angle is measured by its outline and not by the
+        // much larger world-aligned box around it.
+        var corners = new List<Vector3>();
+        foreach (var part in obstacle.GetComponentsInChildren<Renderer>())
+        {
+            Bounds local = part.localBounds;
+            for (int corner = 0; corner < 8; corner++)
+                corners.Add(part.transform.TransformPoint(local.center + Vector3.Scale(local.extents, CornerSign(corner))));
+        }
+        if (corners.Count == 0) corners.Add(obstacle.position);
+        var body = new Bounds(corners[0], Vector3.zero);
+        foreach (var corner in corners) body.Encapsulate(corner);
+
+        throwTo = throwFrom + Vector3.back * crashThrowBack + Vector3.down * crashDrop;
+        Vector3 ahead = Vector3.ProjectOnPlane(throwFromRotation * Vector3.forward, Vector3.up);
+        if (ahead.sqrMagnitude < 0.0001f) ahead = Vector3.forward;
+        Vector3 toObstacle = body.center - throwTo;
+        Vector3 look = toObstacle.sqrMagnitude > 0.0001f
+            ? Vector3.Slerp(ahead.normalized, toObstacle.normalized, crashLookAt)
+            : ahead.normalized;
+        float side = Vector3.Dot(point - throwFrom, eyes.right) >= 0f ? 1f : -1f;
+        throwToRotation = Quaternion.LookRotation(look, Vector3.up) * Quaternion.AngleAxis(side * crashRoll, Vector3.forward);
+        thrownEyes = eyes;
+
+        // Measured from where the eyes end up: the eyes go there for the measure and come straight back.
+        eyes.SetPositionAndRotation(throwTo, throwToRotation);
+        Vector2 min = new Vector2(float.MaxValue, float.MaxValue);
+        Vector2 max = new Vector2(float.MinValue, float.MinValue);
+        bool seen = false;
+        foreach (var corner in corners)
+        {
+            Vector3 onScreen = view.WorldToViewportPoint(corner);
+            if (onScreen.z <= 0f) continue;
+            min = Vector2.Min(min, onScreen);
+            max = Vector2.Max(max, onScreen);
+            seen = true;
+        }
+        eyes.SetPositionAndRotation(throwFrom, throwFromRotation);
+        if (!seen) return;
+
+        // Only what is on screen counts, or a long car seen at an angle would push the hole past the edges.
+        min = Vector2.Max(min, Vector2.zero);
+        max = Vector2.Min(max, Vector2.one);
+        if (max.x <= min.x || max.y <= min.y) return;
+        centre = ClampCentre((min + max) * 0.5f);
+        // The hole is round in screen heights, so the width counts by the screen's aspect.
+        float halfWidth = (max.x - min.x) * 0.5f * view.aspect;
+        float halfHeight = (max.y - min.y) * 0.5f;
+        closedHoleRadius = Mathf.Max(closedHoleRadius, Mathf.Sqrt(halfWidth * halfWidth + halfHeight * halfHeight) * obstacleHoleScale);
+    }
+
+    private static Vector3 CornerSign(int corner) =>
+        new Vector3((corner & 1) != 0 ? 1f : -1f, (corner & 2) != 0 ? 1f : -1f, (corner & 4) != 0 ? 1f : -1f);
+
+    private static Vector2 ClampCentre(Vector2 centre) =>
+        new Vector2(Mathf.Clamp(centre.x, 0.05f, 0.95f), Mathf.Clamp(centre.y, 0.05f, 0.95f));
 
     // During the run, once every shot has had its Update to take a tap, the counter-shot judges the taps that
     // fired nothing (the dry click). The death screen's tap only restarts.
