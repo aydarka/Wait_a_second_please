@@ -30,6 +30,8 @@ public sealed class SoundBank : ScriptableObject
     public Sound enemyHit = new Sound();
     public Sound ricochetMetal = new Sound();
     public Sound ricochetConcrete = new Sound();
+    [Tooltip("Grazing a road obstacle (RoadObstacleSpawner.Scraped): panel knock, the coat grinding on metal, sparks. 3D at the contact.")]
+    public Sound obstacleScrape = new Sound();
 
     [Header("Enemy bullets (Bullets group: pitched like the world, muffled less)")]
     [Tooltip("Loop of air tearing past the bullet; buzzes at the ring rate in normal time.")]
@@ -56,7 +58,10 @@ public sealed class SoundBank : ScriptableObject
     public Sound dryFire = new Sound();
     [Tooltip("Short musical note in the music's key when the counter-shot lands.")]
     public Sound hitNote = new Sound();
+    [Tooltip("First hit of the death sound when a bullet ends the run.")]
     public Sound deathImpact = new Sound();
+    [Tooltip("First hit of the death sound when the runner crashes into a road obstacle: body slam and a dented panel.")]
+    public Sound obstacleCrash = new Sound();
     public Sound deathSwell = new Sound();
     public Sound deathChord = new Sound();
 
@@ -119,6 +124,6 @@ public sealed class SoundBank : ScriptableObject
     [Header("Death")]
     [Tooltip("Real seconds for the world and the music to stop like tape.")]
     public float tapeStopSeconds = 0.3f;
-    [Tooltip("Real seconds after the hit when the chord lands (the red has closed on the shooter).")]
-    public float deathChordDelay = 0.35f;
+    [Tooltip("Real seconds after the red has closed (the end of GameSession.HitScreenClosing) when the chord lands; negative is earlier.")]
+    public float deathChordOffset = 0f;
 }

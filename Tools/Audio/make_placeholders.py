@@ -251,12 +251,13 @@ def hit_note():
     return fade_edges(bass, 0.001, 0.2)
 
 
-def sparks_crackle(d, count, lo, hi):
+def sparks_crackle(d, count, lo, hi, gen=None):
+    g = gen if gen is not None else rng
     out = np.zeros(int(round(d * SR)))
     for _ in range(count):
-        at = rng.uniform(0, d * 0.7) ** 1.3 / (d * 0.7) ** 0.3
-        f = rng.uniform(lo, hi)
-        place(out, click([f, f * 1.7], rng.uniform(0.002, 0.006), 0.02), at, rng.uniform(0.2, 0.7))
+        at = g.uniform(0, d * 0.7) ** 1.3 / (d * 0.7) ** 0.3
+        f = g.uniform(lo, hi)
+        place(out, click([f, f * 1.7], g.uniform(0.002, 0.006), 0.02), at, g.uniform(0.2, 0.7))
     return out
 
 
@@ -375,6 +376,63 @@ def dry_fire():
     return fade_edges(np.tanh(out * 1.4), 0.0003, 0.01)
 
 
+# ---------------------------------------------------------------- road obstacles (hollow sheet-metal vans and buses)
+
+def panel_modes(gen, seconds, freqs, tau, glide=0.0):
+    """Inharmonic modes of a thin metal panel; glide bends them down a little at the start, like a dent."""
+    t = t_axis(seconds)
+    bend = 1 - glide * (1 - np.exp(-t / 0.04))
+    out = np.zeros_like(t)
+    for i, f in enumerate(freqs):
+        phase = 2 * np.pi * np.cumsum(f * bend) / SR + gen.uniform(0, 2 * np.pi)
+        out += np.sin(phase) * np.exp(-t / (tau / (1 + i * 0.3))) / (1 + i * 0.5)
+    return out * np.clip(t / 0.002, 0, 1)
+
+
+def obstacle_scrape():
+    # Grazing a van: the shoulder knocks the panel, then the coat grinds along the metal in jerks (stick-slip)
+    # with sparks. Narrow noise bands rather than tones, so the squeal sounds like metal, not like a beep.
+    local = np.random.default_rng(41)
+    d = 0.8
+    n = int(round(d * SR))
+    t = t_axis(d)
+    out = np.zeros(n)
+    place(out, panel_modes(local, 0.5, [138, 221, 309, 402, 577, 790], 0.12), 0.0, 0.55)
+    place(out, low(local.standard_normal(int(round(0.12 * SR))), 400, 2) * decay(0.12, 0.03, 0.001), 0.0, 0.6)
+
+    env = np.clip(t / 0.03, 0, 1) * np.exp(-t / 0.4)
+    jerks = low(local.standard_normal(n), 60, 2)
+    jerks = np.clip(0.55 + 0.9 * jerks / np.max(np.abs(jerks)), 0.05, 1.5)
+    squeal = sum(band(local.standard_normal(n), f - 60, f + 60, 2) / (1 + k * 0.5)
+                 for k, f in enumerate([2100, 3300, 4400]))
+    squeal = squeal / np.max(np.abs(squeal))
+    place(out, squeal * jerks * env, 0.015, 0.9)
+    place(out, band(local.standard_normal(n), 1500, 6000, 2) * jerks * env, 0.015, 0.6)
+    place(out, band(local.standard_normal(n), 600, 2500, 2) * env, 0.01, 0.35)
+    place(out, high(sparks_crackle(0.55, 26, 3000, 7000, local), 1500), 0.02, 0.5)
+    return fade_edges(np.tanh(out * 1.3), 0.0005, 0.08)
+
+
+def obstacle_crash():
+    # Running into a van with the whole body: a heavy body slam, then the hollow panel booms and dents (modes bend
+    # down a little) and a loose panel rattles. Replaces the bullet's impact at the start of the death sound.
+    local = np.random.default_rng(43)
+    d = 1.3
+    out = np.zeros(int(round(d * SR)))
+    place(out, sweep(0.35, 90, 42) * decay(0.35, 0.09, 0.001), 0.0, 1.3)
+    place(out, low(local.standard_normal(int(round(0.25 * SR))), 600, 2) * decay(0.25, 0.04, 0.0005), 0.0, 2.4)
+    place(out, high(local.standard_normal(int(round(0.004 * SR))), 1800), 0.0, 1.2)
+    place(out, panel_modes(local, 1.2, [112, 159, 226, 291, 368, 447, 602, 771, 980], 0.42, 0.03), 0.004, 1.0)
+    # The clang and crunch that carry on a phone speaker, which plays little below 300 Hz.
+    place(out, panel_modes(local, 0.6, [1240, 1630, 2150, 2890], 0.12, 0.02), 0.004, 0.7)
+    place(out, band(local.standard_normal(int(round(0.3 * SR))), 700, 2500, 2) * decay(0.3, 0.06, 0.0005), 0.0, 1.1)
+    at = 0.05
+    for k in range(5):
+        place(out, click([local.uniform(900, 1600), local.uniform(2000, 3200)], 0.006), at, 0.35 * 0.8 ** k)
+        at += local.uniform(0.025, 0.05)
+    return fade_edges(np.tanh(out * 1.5), 0.0003, 0.15)
+
+
 # ---------------------------------------------------------------- death
 
 def death_impact():
@@ -479,6 +537,8 @@ SOUNDS = {
     "clock_tock": clock_tock,
     "tap_miss": tap_miss,
     "dry_fire": dry_fire,
+    "obstacle_scrape": obstacle_scrape,
+    "obstacle_crash": obstacle_crash,
     "death_impact": death_impact,
     "death_swell": death_swell,
     "death_chord": death_chord,

@@ -50,6 +50,9 @@ public sealed class SoundDirector : MonoBehaviour
     private bool enterWasHeard;
     private bool dead;
     private float deathTime;
+    // What ends the run, heard first in the death sound: set by the bullet or the obstacle just before
+    // GameSession.HitScreenClosing in the same frame.
+    private SoundBank.Sound deathHit;
 
     internal SoundBank Bank => bank;
     internal AudioMixerGroup BulletsGroup => bulletsGroup;
@@ -126,6 +129,9 @@ public sealed class SoundDirector : MonoBehaviour
         CounterShot.TapWindowOpened += OnTapWindowOpened;
         CounterShot.TapWindowClosed += OnTapWindowClosed;
         CounterShot.DryTap += OnDryTap;
+        RoadObstacleSpawner.Scraped += OnObstacleScraped;
+        RoadObstacleSpawner.Crashed += OnObstacleCrashed;
+        GameSession.HitScreenClosing += OnHitScreenClosing;
         TimeScaleController.SlowMotionEntered += OnSlowMotionEntered;
         TimeScaleController.SlowMotionExited += OnSlowMotionExited;
     }
@@ -141,6 +147,9 @@ public sealed class SoundDirector : MonoBehaviour
         CounterShot.TapWindowOpened -= OnTapWindowOpened;
         CounterShot.TapWindowClosed -= OnTapWindowClosed;
         CounterShot.DryTap -= OnDryTap;
+        RoadObstacleSpawner.Scraped -= OnObstacleScraped;
+        RoadObstacleSpawner.Crashed -= OnObstacleCrashed;
+        GameSession.HitScreenClosing -= OnHitScreenClosing;
         TimeScaleController.SlowMotionEntered -= OnSlowMotionEntered;
         TimeScaleController.SlowMotionExited -= OnSlowMotionExited;
     }
@@ -264,18 +273,40 @@ public sealed class SoundDirector : MonoBehaviour
         PlayOn(playerRight, bank.gunDraw);
     }
 
+    // The bullet and the obstacle only pick the first hit; the death itself starts on the death screen, whatever
+    // ended the run.
     private void OnPlayerHit(Projectile bullet)
+    {
+        if (!dead) deathHit = bank.deathImpact;
+    }
+
+    private void OnObstacleCrashed(Vector3 point)
+    {
+        if (!dead) deathHit = bank.obstacleCrash;
+    }
+
+    // Grazing a van or a bus: one sound per touch with its own tail (the event has no end; a van's side goes by in
+    // about 0.8 s). In the World group, so in slow motion it drags down with the street.
+    private void OnObstacleScraped(Vector3 point, Vector3 normal)
+    {
+        if (dead) return;
+        PlayAt(bank.obstacleScrape, point, worldGroup, 2f, 30f);
+    }
+
+    // The red starts closing: the world and the music stop like tape, and the chord lands as the red has closed.
+    private void OnHitScreenClosing(float realSeconds)
     {
         if (dead) return;
         dead = true;
         deathTime = Time.unscaledTime;
         StopClock();
         tapWindowOpen = false;
-        PlayOn(player, bank.deathImpact);
+        PlayOn(player, deathHit != null && deathHit.IsSet ? deathHit : bank.deathImpact);
+        deathHit = null;
         PlayOn(player, bank.deathSwell);
         ear.panStereo = 0f;
         PlayDelayed(ear, bank.earRing, 0.05f);
-        PlayDelayed(later, bank.deathChord, bank.deathChordDelay);
+        PlayDelayed(later, bank.deathChord, Mathf.Max(0f, realSeconds + bank.deathChordOffset));
     }
 
     private void OnCoverHit(Projectile bullet, Vector3 point)

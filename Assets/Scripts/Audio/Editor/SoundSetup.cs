@@ -169,6 +169,7 @@ public static class SoundSetup
         Set(bank.enemyHit, "enemy_hit", 1f, 0.05f);
         Set(bank.ricochetMetal, "ricochet_metal", 0.8f, 0.12f);
         Set(bank.ricochetConcrete, "ricochet_concrete", 0.8f, 0.12f);
+        Set(bank.obstacleScrape, "obstacle_scrape", 0.8f, 0.08f);
         Set(bank.bulletAir, "bullet_air_loop", 0.6f, 0.04f);
         Set(bank.bulletPulse, "bullet_pulse", 0.8f, 0.05f);
         Set(bank.nearAir, "near_air_loop", 0.9f, 0f);
@@ -186,6 +187,7 @@ public static class SoundSetup
         Set(bank.dryFire, "dry_fire", 0.55f, 0.05f);
         Set(bank.hitNote, "hit_note", 0.5f, 0f);
         Set(bank.deathImpact, "death_impact", 1f, 0f);
+        Set(bank.obstacleCrash, "obstacle_crash", 1f, 0.04f);
         Set(bank.deathSwell, "death_swell", 0.7f, 0f);
         Set(bank.deathChord, "death_chord", 0.6f, 0f);
         Set(bank.slowMotionBed, "slowmo_bed_loop", 0.35f, 0f);

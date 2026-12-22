@@ -34,6 +34,10 @@ MonoBehaviour:
     clip: {fileID: 8300000, guid: e9e6832519a67a344a98b115068f1f47, type: 3}
     volume: 0.8
     pitchSpread: 0.12
+  obstacleScrape:
+    clip: {fileID: 8300000, guid: 74de84eba1aa2d042a3b0ea2197aa5db, type: 3}
+    volume: 0.8
+    pitchSpread: 0.08
   bulletAir:
     clip: {fileID: 8300000, guid: ea7265091f99d7546acadf7c61dda690, type: 3}
     volume: 0.6
@@ -102,6 +106,10 @@ MonoBehaviour:
     clip: {fileID: 8300000, guid: e0ccab2d4a9dac74a9750d11389e9697, type: 3}
     volume: 1
     pitchSpread: 0
+  obstacleCrash:
+    clip: {fileID: 8300000, guid: 86fd05affb2a70c4284b8ecf2e74d333, type: 3}
+    volume: 1
+    pitchSpread: 0.04
   deathSwell:
     clip: {fileID: 8300000, guid: 05caff8501c3d8e4ca1bac775c017376, type: 3}
     volume: 0.7
@@ -147,4 +155,4 @@ MonoBehaviour:
   behindCutoff: 2500
   clockInterval: {x: 0.5, y: 0.14}
   tapeStopSeconds: 0.3
-  deathChordDelay: 0.35
+  deathChordOffset: 0
