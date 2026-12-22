@@ -12,12 +12,30 @@
 
 ## Unity MCP (управление редактором из Claude)
 
-- **Пакет:** `com.coplaydev.unity-mcp` `#v10.0.0` в `Packages/manifest.json`.
-- **Сервер:** `mcp-for-unity` v10.0.0, установлен через `uv tool`. Подключён в `.mcp.json` как `UnityMCP` с `--default-instance Wait_a_second_please`. Версии пакета и сервера должны совпадать.
+- **Пакет:** `com.coplaydev.unity-mcp` `#v10.3.0` в `Packages/manifest.json`. Поднят с v10.0.0 2026-11-28 по команде пользователя «Обнови пакет до 10.3.0»: сервер 2026-11-18 сам обновился до 10.3.0, и версии разошлись.
+- **Сервер:** `mcp-for-unity` v10.3.0, установлен через `uv tool`. Подключён в `.mcp.json` как `UnityMCP` с `--default-instance Wait_a_second_please`. Версии пакета и сервера должны совпадать: сверяй `uv tool list` с тегом в `manifest.json`. Признак расхождения — инструмент виден, а Unity отвечает «Unknown or unsupported command type».
+- **Мост в Blender** (с v10.3.0): инструмент `blender_bridge`. Действия: `status`, `scene_info`, `object_info`, `run_python`, `screenshot`, `import_model` (экспорт из Blender, импорт в Unity, установка в сцену по размеру), `compare_screenshot`.
+  - Unity говорит с аддоном BlenderMCP напрямую по сокету 127.0.0.1:9876, отдельный сервер в `.mcp.json` не нужен. Настройки — Window > MCP for Unity > Generative > Blender Bridge.
+  - Blender 4.3 стоит в `C:\Program Files\Blender Foundation\Blender 4.3`.
+  - **Аддон подключён 2026-11-28.** Это `addon.py` из `ahujasid/mcp-for-blender` (бывший blender-mcp), коммит `33e384e`.
+    - Лежит в `%APPDATA%\Blender Foundation\Blender\4.3\scripts\addons\addon.py`: по этому пути его ищет мост. Положила сессия «Препятствия на дороге» после «Да, скачай» пользователя.
+    - Включает его пользователь: аддон «MCP for Blender». В боковой панели (N) > вкладка «MCP for Blender» > Connect to MCP server — после каждого запуска Blender.
+  - **Что делает аддон.**
+    - Выполняет в Blender любой Python.
+    - Слушает только localhost:9876. Телеметрия выключена.
+    - Внешние сервисы (Poly Haven, Sketchfab, Hyper3D и др.) включаются только отдельными галочками.
+    - При запуске проверяет на GitHub новую версию, но сам не обновляется.
+  - В `status` поле `addon_in_sync` = false: путь к копии репозитория не задан. На работу это не влияет, путь нужен только для `check_updates` и `sync_addon`.
+  - Моделирует препятствия сессия «Препятствия на дороге»: модели идут в `Assets/Models/Obstacles/`, скрипты-генераторы — в `Tools/Blender/`. Первая модель — фургон PanelVan (`e065b77`).
+  - **Порядок выгрузки и ловушки** — [obstacles.md](obstacles.md), раздел «Модели»:
+    - модель обновляют экспортом FBX поверх старого файла, а не через `import_model` (тот создаёт `*_1.fbx`, и префаб теряет ссылку);
+    - сетку перед экспортом триангулируют.
+  - Отдельная сессия для Blender — идея пользователя на будущее (`ideas/blender-session`).
 - **Ловушки:**
   - **Перезагрузка домена.** Пока редактор перезагружает домен (компиляция, вход в Play), сервер молча шлёт команды в другой открытый редактор (Alkahest и др.). После каждой перезагрузки проверь `mcpforunity://instances` и заново вызови `set_active_instance` с `Wait_a_second_please@731eaaaa`. В `execute_code` проверяй `Application.productName`.
   - **Фокус.** Без фокуса окна Unity Play Mode не тикает и зависает на входе. Гонять кадры: `EditorApplication.isPaused = true; EditorApplication.Step();` (каждый `Step` — кадр с unscaledDeltaTime 0,02).
   - **`execute_code`** компилируется как C# 6: без интерполяции строк, `UnityEngine.Object.Find...`.
+  - **`execute_code` не удаляет ассеты:** `AssetDatabase.MoveAssetToTrash` блокирует проверка безопасности, а отключать её нельзя. Ненужный файл удаляют через shell, с разрешения пользователя (нашла сессия «Препятствия на дороге», 2026-11-29).
   - **Ввод в тестах:** имитация через `InputState.Change(Mouse.current, MouseState)`. Нажатие кнопки — через `MouseState.WithButton`; `InputState.Change` на сам `leftButton` не работает.
   - **Скриншоты** — в `Temp/Screenshots`. Обычный скриншот MCP снимает только камеру, без HUD.
   - **Снимок вместе с HUD** (Overlay-UI и IMGUI, в разрешении Device Simulator): в `execute_code` вызвать `ScreenCapture.CaptureScreenshot("Temp/....png")`, затем `EditorApplication.Step()` — снимок пишется в конце кадра (нашла сессия «Шрифт и надписи», 2026-11-09).
@@ -56,7 +74,8 @@ C#-навигация (найти символ, ссылки, обзор фай�
 | «Управление игроком» | [time-and-controls.md](time-and-controls.md) |
 | «Звук и музыка» | [audio.md](audio.md) |
 | «Шрифт и надписи» | [text.md](text.md) |
-| «Препятствия на дороге» | преграды на пути игрока; файл темы заведёт сама |
+| «Препятствия на дороге» | [obstacles.md](obstacles.md) |
+| «Вибрация» | [haptics.md](haptics.md) |
 | «Очки и счёт» | [score.md](score.md) |
 
 - **Без «реализуй» — только обсуждение** (2026-11-07): «давай сначала обсуждать и без явной команды (например "реализуй") не приступать к реализации». Переслать идею другой сессии — не команда; пересылая, помечай «только обсуждение».
