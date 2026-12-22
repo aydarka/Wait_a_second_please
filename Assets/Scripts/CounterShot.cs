@@ -8,10 +8,11 @@ using UnityEngine.InputSystem;
 // the world darkens, the enemy and the pistol stand out white and a yellow ring closes on the enemy's chest: a tap
 // anywhere fires, and only after the shot does time pick up. If the ring closes first the chance is gone, the
 // pistol drops away and the enemy goes back into cover.
-// On a computer (Docs/pc-steam.md) there is no tap: from the close the body stands and the mouse turns the view
-// (PlayerLook), a yellow cross sits in the middle of the screen, and the shot goes off by itself the moment the cross
-// is on the enemy, from the feet to the top of the hat (a little wider when he is far), with no cover in between.
-// Turning takes longer than a tap, so the window is longer there. A click does nothing.
+// On a computer (Docs/pc-steam.md) there is no tap: the mouse turns the view (PlayerLook; with the keys dodging it
+// does so the whole run, and only Mouse Dodge has the body stand from the close), a yellow cross sits in the middle
+// of the screen while the ring is up, and the shot goes off by itself the moment the cross is on the enemy, from the
+// feet to the top of the hat (a little wider when he is far), with no cover in between. Turning takes longer than a
+// tap, so the window is longer there. A click does nothing.
 // The shot flies in game time with the same air rings as enemy shots, always lands, and the enemy dies the
 // moment it arrives. As in Superhot the flight runs at normal speed in tilt time control, but only while no
 // enemy bullet is still coming at the player: another shot in the air keeps time in the player's hands.
@@ -148,7 +149,8 @@ public sealed class CounterShot : MonoBehaviour
         foreach (var bone in enemy.GetComponentsInChildren<Transform>(true))
             if (bone.name == "head1") { head = bone; break; }
         coverMask = LayerMask.GetMask(CoverLayer);
-        // On a computer the mouse turns the view from now on; with a tilt sensor nothing changes.
+        // On a computer the look is held until the shot: with Mouse Dodge this is what lets the mouse turn the view
+        // (and the body stand); with the keys the view is free anyway. With a tilt sensor nothing changes.
         PlayerLook.Hold(this);
         initialScale = transform.localScale;
         parts = GetComponentsInChildren<Renderer>();
@@ -176,7 +178,8 @@ public sealed class CounterShot : MonoBehaviour
             WaitForTap(view);
             return;
         }
-        // The shot is out: a moment later the slow motion lets go, and the view goes back to the run.
+        // The shot is out: a moment later the slow motion and the look let go (what the view does then is
+        // PlayerTiltDodge's: back to the run with Mouse Dodge, or where the player looks with the keys).
         if (slowHeld && Time.unscaledTime - launchedAt >= slowAfterShot)
         {
             HoldSlowMotion(false);
